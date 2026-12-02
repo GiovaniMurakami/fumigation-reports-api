@@ -10,6 +10,7 @@ import {
   normalizarTiposControle,
 } from "../../../casosDeUso/acesso/filtroAcessoRelatorios";
 import { cadastrarRelatorio, ErroCadastroRelatorio, resolverEmpresaRelatorio } from "../../../casosDeUso/relatorio/cadastrarRelatorio";
+import { mesclarPastasAgregadas } from "../../../casosDeUso/relatorio/pastasRelatorios";
 import { comFotosAssinadas } from "../../../casosDeUso/relatorio/serializarRelatorio";
 import { obterJwtSecret } from "../../../helpers/env";
 import { escaparRegex, normalizarLote } from "../../../helpers/texto";
@@ -452,6 +453,66 @@ export function criarRotas(app: Express) {
         temProximaPagina: paginacao.pagina < totalPaginas,
         temPaginaAnterior: paginacao.pagina > 1,
       },
+    });
+  });
+
+  app.get("/relatorios/pastas", autenticarJwt, async (req, res) => {
+    const usuario = await exigirUsuarioAtivo(req, res);
+    if (!usuario) return;
+
+    const lote = typeof req.query.lote === "string" ? normalizarLote(req.query.lote) : "";
+    const dataOs = typeof req.query.dataOs === "string" ? chaveDataOsQuery(req.query.dataOs) : "";
+    const filtro: any = filtroAcessoRelatorios(usuario);
+    if (lote) {
+      const termo = escaparRegex(lote);
+      filtro.$or = [
+        { lotes: { $regex: termo, $options: "i" } },
+        { numeroOs: { $regex: termo, $options: "i" } },
+        { tipoControle: { $regex: termo, $options: "i" } },
+        { unidadeCliente: { $regex: termo, $options: "i" } },
+        { cliente: { $regex: termo, $options: "i" } },
+        { produto: { $regex: termo, $options: "i" } },
+        { quantidade: { $regex: termo, $options: "i" } },
+        { "lotesQuantidades.lote": { $regex: termo, $options: "i" } },
+        { "lotesQuantidades.quantidade": { $regex: termo, $options: "i" } },
+        { placaVeiculo: { $regex: termo, $options: "i" } },
+      ];
+    }
+    if (dataOs) filtro.numeroOs = { $regex: `^OS-${dataOs}/` };
+
+    const agregados = await Relatorio.aggregate([
+      { $match: filtro },
+      { $sort: { dataTratamento: -1 } },
+      {
+        $group: {
+          _id: "$tipoControle",
+          total: { $sum: 1 },
+          latestDate: { $max: "$dataTratamento" },
+          coverChave: { $first: { $arrayElemAt: ["$fotos.chave", 0] } },
+          coverUrl: { $first: { $arrayElemAt: ["$fotos.url", 0] } },
+        },
+      },
+    ]);
+
+    const pastas = mesclarPastasAgregadas(
+      agregados.map((row: any) => ({
+        tipoControle: row._id,
+        total: row.total,
+        latestDate: row.latestDate,
+        coverChave: row.coverChave || "",
+        coverUrl: row.coverUrl || "",
+      })),
+    );
+
+    res.json({
+      pastas: await Promise.all(
+        pastas.map(async (pasta) => ({
+          tipoControle: pasta.tipoControle,
+          total: pasta.total,
+          latestDate: pasta.latestDate,
+          cover: (pasta.coverChave && await assinarUrlObjeto(pasta.coverChave)) || pasta.coverUrl || "",
+        })),
+      ),
     });
   });
 
