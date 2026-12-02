@@ -228,6 +228,26 @@ export function criarRotas(app: Express) {
     res.json({ usuario: usuarioPublico(usuario) });
   });
 
+  app.delete("/usuarios/:id", autenticarJwt, async (req, res) => {
+    const admin = await exigirAdmin(req, res);
+    if (!admin) return;
+
+    if (admin.id === req.params.id) {
+      return res.status(400).json({ mensagem: "Você não pode excluir o próprio usuário." });
+    }
+
+    const usuario = await Usuario.findOne({ id: req.params.id });
+    if (!usuario) return res.status(404).json({ mensagem: "Usuário não encontrado." });
+
+    await Usuario.deleteOne({ id: req.params.id });
+    res.json({
+      mensagem: usuario.status === "pendente"
+        ? "Cadastro recusado e usuário excluído."
+        : "Usuário excluído.",
+      id: req.params.id,
+    });
+  });
+
   app.get("/empresas", autenticarJwt, async (req, res) => {
     const usuario = await exigirUsuarioAtivo(req, res);
     if (!usuario) return;
