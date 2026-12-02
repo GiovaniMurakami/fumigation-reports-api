@@ -9,7 +9,16 @@ export const app = express();
 app.disable("x-powered-by");
 app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(cors({ origin: obterCorsOrigin(), credentials: true }));
-app.use(express.json({ limit: "1mb" }));
+const guardarRawBody = (req: Request, _res: Response, buf: Buffer) => {
+  req.rawBody = Buffer.from(buf);
+};
+// Chat export do WhatsApp pode passar de 1 MB; demais rotas ficam com teto menor.
+app.use((req, res, next) => {
+  if (req.method === "POST" && req.path === "/whatsapp/previa/segmentar") {
+    return express.json({ limit: "50mb", verify: guardarRawBody })(req, res, next);
+  }
+  return express.json({ limit: "1mb", verify: guardarRawBody })(req, res, next);
+});
 app.use(async (_req, res, next) => {
   try {
     await conectarMongo();

@@ -9,10 +9,14 @@
     "build": "node esbuild.config.js",
     "start": "node build/local.js",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/casosDeUso/whatsapp/*.test.ts src/casosDeUso/acesso/*.test.ts src/casosDeUso/relatorio/*.test.ts src/infra/api/express/*.test.ts",
+    "whatsapp:import-zip": "tsx src/scripts/importarZipWhatsapp.ts",
+    "whatsapp:preview": "tsx src/scripts/visualizarZipWhatsapp.ts",
     "deploy:dev": "npm run build && serverless deploy --stage dev",
     "deploy:prod": "npm run build && serverless deploy --stage prod"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1156.0",
     "@aws-sdk/client-s3": "^3.1023.0",
     "@aws-sdk/s3-request-presigner": "^3.1023.0",
     "bcryptjs": "^2.4.3",
@@ -24,6 +28,7 @@
     "mongoose": "^8.8.0",
     "serverless-http": "^3.2.0",
     "uuid": "^10.0.0",
+    "yauzl": "^3.4.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
@@ -33,6 +38,7 @@
     "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.7.6",
     "@types/uuid": "^10.0.0",
+    "@types/yauzl": "^3.4.0",
     "esbuild": "^0.24.0",
     "serverless": "^4.4.6",
     "tsx": "^4.20.0",

@@ -4,7 +4,12 @@ import { Express, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { v4 as uuid } from "uuid";
 import { z } from "zod";
-import { gerarNumeroOs } from "../../../casosDeUso/relatorio/numeroOs";
+import {
+  filtroAcessoRelatorios as montarFiltroAcessoRelatorios,
+  normalizarEmpresasPerfil,
+  normalizarTiposControle,
+} from "../../../casosDeUso/acesso/filtroAcessoRelatorios";
+import { cadastrarRelatorio, ErroCadastroRelatorio, resolverEmpresaRelatorio } from "../../../casosDeUso/relatorio/cadastrarRelatorio";
 import { comFotosAssinadas } from "../../../casosDeUso/relatorio/serializarRelatorio";
 import { obterJwtSecret } from "../../../helpers/env";
 import { escaparRegex, normalizarLote } from "../../../helpers/texto";
@@ -12,25 +17,24 @@ import { tokenHash } from "../../../helpers/token";
 import { CadastroGlobal, Cliente, Empresa, Funcionario, Relatorio, Usuario } from "../../mongodb/modelos";
 import { assinarUrlObjeto, gerarUrlUploadFoto } from "../../services/s3Servico";
 import { autenticarJwt } from "./middlewares/autenticarJwt";
+import { registrarRotasWhatsapp } from "./rotasWhatsapp";
 import { atualizarRelatorioSchema, cadastroGlobalSchema, cadastroSchema, clientesSchema, empresaSchema, funcionariosSchema, loginSchema, refreshTokenSchema, relatorioSchema, uploadFotoSchema, validarUsuarioSchema } from "./schemas";
 
 const rolesEscrita = new Set(["admin", "funcionario"]);
 
-const normalizarEmpresasUsuario = (usuario: any) => {
-  const empresas = Array.isArray(usuario.empresas) ? usuario.empresas : [];
-  const legada = typeof usuario.empresa === "string" ? usuario.empresa : "";
-  return [...new Set([...empresas, legada].map((empresa: string) => empresa.trim()).filter(Boolean))];
+const perfilUsuario = (usuario: any) => {
+  const empresas = normalizarEmpresasPerfil(usuario);
+  return {
+    id: usuario.id,
+    nome: usuario.nome,
+    email: usuario.email,
+    role: usuario.role || "admin",
+    status: usuario.status || "ativo",
+    empresas,
+    empresa: empresas[0] || "",
+    tiposControle: normalizarTiposControle(usuario),
+  };
 };
-
-const perfilUsuario = (usuario: any) => ({
-  id: usuario.id,
-  nome: usuario.nome,
-  email: usuario.email,
-  role: usuario.role || "admin",
-  status: usuario.status || "ativo",
-  empresas: normalizarEmpresasUsuario(usuario),
-  empresa: normalizarEmpresasUsuario(usuario)[0] || "",
-});
 
 const usuarioPublico = (usuario: any) => {
   const perfil = perfilUsuario(usuario);
@@ -42,6 +46,7 @@ const usuarioPublico = (usuario: any) => {
     status: perfil.status,
     empresa: perfil.empresa,
     empresas: perfil.empresas,
+    tiposControle: perfil.tiposControle,
   };
 };
 
@@ -72,6 +77,8 @@ const accessTokenDuracao = "8h";
 const refreshTokenDias = 30;
 
 export function criarRotas(app: Express) {
+  registrarRotasWhatsapp(app, exigirAdmin);
+
   app.get("/health", (_req, res) => res.json({ status: "ok" }));
 
   app.get("/imagens/proxy", async (req, res) => {
@@ -199,6 +206,7 @@ export function criarRotas(app: Express) {
     const parsed = validarUsuarioSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ mensagem: "Informe empresa e perfil válidos.", erros: z.flattenError(parsed.error).fieldErrors });
     const empresas = normalizarEmpresasValidacao(parsed.data);
+    const tiposControle = normalizarTiposControle({ tiposControle: parsed.data.tiposControle });
     if (parsed.data.role === "leitor" && !empresas.length) {
       return res.status(400).json({ mensagem: "Usuários com permissão de leitura devem estar vinculados a pelo menos uma empresa." });
     }
@@ -209,6 +217,7 @@ export function criarRotas(app: Express) {
         $set: {
           empresa: empresas[0] || "",
           empresas,
+          tiposControle,
           role: parsed.data.role,
           status: "ativo",
           validadoPor: admin.id,
@@ -364,45 +373,13 @@ export function criarRotas(app: Express) {
       return res.status(400).json({ mensagem: "Uma ou mais evidências não pertencem a este usuário." });
     }
 
-    const dataTratamento = parsed.data.dataTratamento ? new Date(parsed.data.dataTratamento) : new Date();
-    const dataInicio = parsed.data.dataInicio ? new Date(parsed.data.dataInicio) : undefined;
-    const dataFim = parsed.data.dataFim ? new Date(parsed.data.dataFim) : undefined;
-    if (dataInicio && dataFim && dataFim < dataInicio) {
-      return res.status(400).json({ mensagem: "A data de fim não pode ser anterior à data de início." });
+    try {
+      const relatorio = await cadastrarRelatorio(perfilUsuario(usuario), parsed.data);
+      res.status(201).json(await comFotosAssinadas(relatorio));
+    } catch (error) {
+      if (error instanceof ErroCadastroRelatorio) return res.status(error.status).json({ mensagem: error.message });
+      throw error;
     }
-    const empresa = resolverEmpresaRelatorio(usuario, parsed.data.empresa);
-    if (!empresa) return res.status(400).json({ mensagem: "Informe a empresa do relatório." });
-    const assinaturas = await resolverAssinaturasRelatorio(parsed.data.assinaturaIds || []);
-
-    const relatorioId = uuid();
-    const numeroOs = await gerarNumeroOs(dataTratamento, empresa, relatorioId);
-    const lotesQuantidades = (parsed.data.lotesQuantidades || []).map((item) => ({
-      lote: normalizarLote(item.lote),
-      quantidade: item.quantidade.trim(),
-    }));
-    const lotes = [
-      ...new Set([
-        ...(parsed.data.lotes || []),
-        ...lotesQuantidades.map((item) => item.lote),
-        numeroOs,
-      ].map(normalizarLote)),
-    ];
-    const relatorio = await Relatorio.create({
-      ...parsed.data,
-      empresa,
-      assinaturas,
-      dataTratamento,
-      dataInicio,
-      dataFim,
-      lotes,
-      lotesQuantidades,
-      numeroOs,
-      formularioTitulo: parsed.data.formularioTitulo || "Registro de controle de pragas",
-      id: relatorioId,
-      usuarioId: req.usuarioId,
-    });
-
-    res.status(201).json(await comFotosAssinadas(relatorio));
   });
 
   app.get("/relatorios", autenticarJwt, async (req, res) => {
@@ -493,7 +470,7 @@ export function criarRotas(app: Express) {
     ] as const;
 
     if (data.empresa !== undefined) {
-      const empresa = resolverEmpresaRelatorio(admin, data.empresa);
+      const empresa = resolverEmpresaRelatorio(perfilUsuario(admin), data.empresa);
       if (!empresa) return res.status(400).json({ mensagem: "Informe uma empresa permitida para o relatório." });
       update.empresa = empresa;
     }
@@ -675,26 +652,14 @@ async function exigirAdmin(req: Request, res: Response) {
   if (!usuario) return null;
 
   if (perfilUsuario(usuario).role !== "admin") {
-    res.status(403).json({ mensagem: "Apenas administradores podem validar usuários." });
+    res.status(403).json({ mensagem: "Apenas administradores podem executar esta ação." });
     return null;
   }
   return usuario;
 }
 
-function resolverEmpresaRelatorio(usuario: any, empresaBody?: string) {
-  const perfil = perfilUsuario(usuario);
-  if (perfil.empresas.length === 1) return perfil.empresas[0];
-  const empresa = empresaBody?.trim() || "";
-  if (perfil.empresas.length > 1) return perfil.empresas.includes(empresa) ? empresa : "";
-  if (rolesEscrita.has(perfil.role)) return empresa;
-  return "";
-}
-
 function filtroAcessoRelatorios(usuario: any) {
-  const perfil = perfilUsuario(usuario);
-  if (rolesEscrita.has(perfil.role) && !perfil.empresas.length) return {};
-  if (!perfil.empresas.length) return { empresa: "__sem_empresa_vinculada__" };
-  return { empresa: { $in: perfil.empresas } };
+  return montarFiltroAcessoRelatorios(perfilUsuario(usuario));
 }
 
 function normalizarEmpresasValidacao(data: any) {
@@ -728,13 +693,6 @@ function normalizarCadastroGlobalPayload(data: any) {
 async function obterCadastroGlobal() {
   const cadastro = await CadastroGlobal.findOne({ id: cadastroGlobalId }).lean();
   return cadastro || { id: cadastroGlobalId, assinaturas: [] };
-}
-
-async function resolverAssinaturasRelatorio(assinaturaIds: string[]) {
-  if (!assinaturaIds.length) return [];
-  const cadastro = await obterCadastroGlobal() as any;
-  const ids = new Set(assinaturaIds);
-  return (cadastro.assinaturas || []).filter((assinatura: any) => ids.has(assinatura.id));
 }
 
 function filtroAcessoEmpresas(usuario: any) {

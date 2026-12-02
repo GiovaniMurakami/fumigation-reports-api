@@ -71,6 +71,7 @@ export const atualizarRelatorioSchema = relatorioSchema
 export const validarUsuarioSchema = z.object({
   empresa: z.string().trim().max(120).optional(),
   empresas: z.array(z.string().trim().min(2).max(120)).max(50).optional(),
+  tiposControle: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
   role: z.enum(["admin", "funcionario", "leitor"]).default("leitor"),
 });
 

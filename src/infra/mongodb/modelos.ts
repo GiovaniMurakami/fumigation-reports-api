@@ -9,6 +9,7 @@ const usuarioSchema = new Schema({
   status: { type: String, enum: ["pendente", "ativo"], default: "pendente", index: true },
   empresa: { type: String, default: "", trim: true, index: true },
   empresas: { type: [String], default: [], index: true },
+  tiposControle: { type: [String], default: [] },
   validadoPor: { type: String, default: null },
   validadoEm: { type: Date, default: null },
   refreshTokenHash: { type: String, default: "", index: true },
@@ -97,7 +98,38 @@ const osCounterSchema = new Schema({
   ultimoRelatorioId: { type: String, default: "", index: true },
 }, { timestamps: true, versionKey: false, collection: "fumigacao_os_counters" });
 
+const whatsappMidiaSchema = new Schema({
+  idMeta: { type: String, default: "" },
+  chave: { type: String, default: "" },
+  nome: { type: String, default: "" },
+  contentType: { type: String, default: "" },
+  url: { type: String, default: "" },
+}, { _id: false });
+
+const whatsappMensagemSchema = new Schema({
+  id: { type: String, required: true, unique: true, index: true },
+  wamid: { type: String, required: true, unique: true, index: true },
+  grupoId: { type: String, default: "", index: true },
+  empresa: { type: String, default: "", trim: true },
+  de: { type: String, default: "", index: true },
+  nomePerfil: { type: String, default: "" },
+  tipo: { type: String, default: "desconhecido" },
+  texto: { type: String, default: "" },
+  timestamp: { type: Number, required: true, index: true },
+  midia: { type: whatsappMidiaSchema, default: undefined },
+  status: {
+    type: String,
+    enum: ["recebida", "processando", "cadastrada", "pendente", "ignorada"],
+    default: "recebida",
+    index: true,
+  },
+  motivo: { type: String, default: "" },
+  relatorioId: { type: String, default: "", index: true },
+  loteId: { type: String, default: "" },
+}, { timestamps: true, versionKey: false, collection: "fumigacao_whatsapp_mensagens" });
+
 export const Usuario = mongoose.models.FumigacaoUsuario || mongoose.model("FumigacaoUsuario", usuarioSchema);
+export const WhatsappMensagem = mongoose.models.FumigacaoWhatsappMensagem || mongoose.model("FumigacaoWhatsappMensagem", whatsappMensagemSchema);
 export const Relatorio = mongoose.models.FumigacaoRelatorio || mongoose.model("FumigacaoRelatorio", relatorioSchema);
 export const OsCounter = mongoose.models.FumigacaoOsCounter || mongoose.model("FumigacaoOsCounter", osCounterSchema);
 export const Empresa = mongoose.models.FumigacaoEmpresa || mongoose.model("FumigacaoEmpresa", empresaSchema);
