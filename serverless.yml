@@ -18,27 +18,12 @@ provider:
     AWS_S3_REGION: ${env:AWS_S3_REGION, 'us-east-1'}
     CORS_ORIGIN: ${env:CORS_ORIGIN, '*'}
     PUBLIC_APP_URL: ${env:PUBLIC_APP_URL, 'http://localhost:5173'}
-    WHATSAPP_VERIFY_TOKEN: ${env:WHATSAPP_VERIFY_TOKEN, ''}
-    WHATSAPP_APP_SECRET: ${env:WHATSAPP_APP_SECRET, ''}
-    WHATSAPP_ACCESS_TOKEN: ${env:WHATSAPP_ACCESS_TOKEN, ''}
-    WHATSAPP_PHONE_NUMBER_ID: ${env:WHATSAPP_PHONE_NUMBER_ID, ''}
-    WHATSAPP_USUARIO_ID: ${env:WHATSAPP_USUARIO_ID, ''}
-    WHATSAPP_GRUPOS: ${env:WHATSAPP_GRUPOS, ''}
-    WHATSAPP_TECNICOS: ${env:WHATSAPP_TECNICOS, ''}
-    WHATSAPP_GRAPH_VERSION: ${env:WHATSAPP_GRAPH_VERSION, 'v22.0'}
-    BEDROCK_MODEL_ID: ${env:BEDROCK_MODEL_ID, 'us.amazon.nova-lite-v1:0'}
-    BEDROCK_REGION: ${env:BEDROCK_REGION, 'us-east-1'}
   iam:
     role:
       statements:
         - Effect: Allow
           Action: [s3:PutObject, s3:GetObject]
           Resource: arn:aws:s3:::${env:AWS_S3_BUCKET}/*
-        - Effect: Allow
-          Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
-          Resource:
-            - arn:aws:bedrock:*::foundation-model/*
-            - arn:aws:bedrock:${aws:region}:${aws:accountId}:inference-profile/*
 
 functions:
   api:
@@ -50,11 +35,6 @@ functions:
       - httpApi:
           path: /
           method: ANY
-  whatsappDiario:
-    handler: build/whatsappDiario.handler
-    timeout: 300
-    events:
-      - schedule: cron(0 11 * * ? *)
 
 package:
   patterns:

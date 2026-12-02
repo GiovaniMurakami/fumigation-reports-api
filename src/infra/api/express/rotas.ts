@@ -17,7 +17,6 @@ import { tokenHash } from "../../../helpers/token";
 import { CadastroGlobal, Cliente, Empresa, Funcionario, Relatorio, Usuario } from "../../mongodb/modelos";
 import { assinarUrlObjeto, gerarUrlUploadFoto } from "../../services/s3Servico";
 import { autenticarJwt } from "./middlewares/autenticarJwt";
-import { registrarRotasWhatsapp } from "./rotasWhatsapp";
 import { atualizarRelatorioSchema, cadastroGlobalSchema, cadastroSchema, clientesSchema, empresaSchema, funcionariosSchema, loginSchema, refreshTokenSchema, relatorioSchema, uploadFotoSchema, validarUsuarioSchema } from "./schemas";
 
 const rolesEscrita = new Set(["admin", "funcionario"]);
@@ -77,8 +76,6 @@ const accessTokenDuracao = "8h";
 const refreshTokenDias = 30;
 
 export function criarRotas(app: Express) {
-  registrarRotasWhatsapp(app, exigirAdmin);
-
   app.get("/health", (_req, res) => res.json({ status: "ok" }));
 
   app.get("/imagens/proxy", async (req, res) => {
