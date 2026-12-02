@@ -38,6 +38,5 @@ functions:
 
 package:
   patterns:
+    - "!**"
     - build/**
-    - '!src/**'
-    - '!node_modules/**'
