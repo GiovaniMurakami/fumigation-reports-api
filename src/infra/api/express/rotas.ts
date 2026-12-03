@@ -11,6 +11,10 @@ import {
 } from "../../../casosDeUso/acesso/filtroAcessoRelatorios";
 import { cadastrarRelatorio, ErroCadastroRelatorio, resolverEmpresaRelatorio } from "../../../casosDeUso/relatorio/cadastrarRelatorio";
 import { mesclarPastasAgregadas } from "../../../casosDeUso/relatorio/pastasRelatorios";
+import {
+  estagiosAgregacaoSemanal,
+  montarSemanasRelatorios,
+} from "../../../casosDeUso/relatorio/semanaisRelatorios";
 import { comFotosAssinadas } from "../../../casosDeUso/relatorio/serializarRelatorio";
 import { obterJwtSecret } from "../../../helpers/env";
 import { escaparRegex, normalizarLote } from "../../../helpers/texto";
@@ -514,6 +518,56 @@ export function criarRotas(app: Express) {
         })),
       ),
     });
+  });
+
+  app.get("/relatorios/semanais", autenticarJwt, async (req, res) => {
+    const usuario = await exigirUsuarioAtivo(req, res);
+    if (!usuario) return;
+
+    const lote = typeof req.query.lote === "string" ? normalizarLote(req.query.lote) : "";
+    const dataOs = typeof req.query.dataOs === "string" ? chaveDataOsQuery(req.query.dataOs) : "";
+    const filtro: any = filtroAcessoRelatorios(usuario);
+    if (lote) {
+      const termo = escaparRegex(lote);
+      filtro.$or = [
+        { lotes: { $regex: termo, $options: "i" } },
+        { numeroOs: { $regex: termo, $options: "i" } },
+        { tipoControle: { $regex: termo, $options: "i" } },
+        { unidadeCliente: { $regex: termo, $options: "i" } },
+        { cliente: { $regex: termo, $options: "i" } },
+        { produto: { $regex: termo, $options: "i" } },
+        { quantidade: { $regex: termo, $options: "i" } },
+        { "lotesQuantidades.lote": { $regex: termo, $options: "i" } },
+        { "lotesQuantidades.quantidade": { $regex: termo, $options: "i" } },
+        { placaVeiculo: { $regex: termo, $options: "i" } },
+      ];
+    }
+    if (dataOs) filtro.numeroOs = { $regex: `^OS-${dataOs}/` };
+
+    const agregados = await Relatorio.aggregate([
+      { $match: filtro },
+      ...estagiosAgregacaoSemanal(),
+    ]);
+
+    const semanas = montarSemanasRelatorios(
+      agregados.map((row: any) => ({
+        weekStart: row._id?.weekStart ?? null,
+        empresa: row._id?.empresa,
+        cliente: row._id?.cliente,
+        tipoControle: row._id?.tipoControle,
+        total: row.total,
+        lotes: row.lotes,
+        numerosOs: row.numerosOs,
+        produtos: row.produtos,
+        quantidades: row.quantidades,
+        primeiraData: row.primeiraData ?? null,
+        ultimaData: row.ultimaData ?? null,
+        ids: row.ids,
+        itens: row.itens,
+      })),
+    );
+
+    res.json({ semanas });
   });
 
   app.get("/relatorios/:id", autenticarJwt, async (req, res) => {
