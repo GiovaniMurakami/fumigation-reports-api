@@ -16,6 +16,10 @@ import {
   ordenarRelatorios,
   relatorioBateFiltros,
 } from "../../../casosDeUso/relatorio/filtrarRelatorios";
+import {
+  gerarTokenCompartilhamento,
+  urlPublicaCompartilhamento,
+} from "../../../casosDeUso/relatorio/compartilharRelatorio";
 import { notificarCriacaoRelatorio } from "../../../casosDeUso/relatorio/notificarRelatorio";
 import { mesclarPastasAgregadas } from "../../../casosDeUso/relatorio/pastasRelatorios";
 import {
@@ -673,18 +677,15 @@ export function criarRotas(app: Express) {
     const item = await buscarRelatorioUsuario(req, res);
     if (!item) return;
 
-    const token = crypto.randomBytes(32).toString("base64url");
+    const { token, compartilhamento } = gerarTokenCompartilhamento();
     await repo.putRelatorio({
       ...item,
-      compartilhamento: {
-        tokenHash: tokenHash(token),
-        ativo: true,
-        criadoEm: new Date().toISOString(),
-      },
+      compartilhamento,
     });
 
-    const base = (process.env.PUBLIC_APP_URL || "http://localhost:5173").replace(/\/$/, "");
-    res.json({ url: `${base}/compartilhado/${token}` });
+    const url = urlPublicaCompartilhamento(token)
+      || `http://localhost:5173/compartilhado/${token}`;
+    res.json({ url });
   });
 
   app.delete("/relatorios/:id/compartilhar", autenticarJwt, async (req, res) => {

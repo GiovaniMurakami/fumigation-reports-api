@@ -1,5 +1,10 @@
 import type { EmpresaDoc, RelatorioDoc } from "../../infra/dynamodb/tipos";
+import { putRelatorio } from "../../infra/dynamodb/repositorio";
 import { enviarEmail } from "../../infra/services/sesServico";
+import {
+  gerarTokenCompartilhamento,
+  urlPublicaCompartilhamento,
+} from "./compartilharRelatorio";
 import { normalizarTipoControlePasta } from "./pastasRelatorios";
 
 export function destinatariosPorTipo(
@@ -45,9 +50,11 @@ function linhaDetalhe(rotulo: string, valor: string) {
   `.trim();
 }
 
-export function montarConteudoEmailRelatorio(relatorio: RelatorioDoc) {
-  const base = (process.env.PUBLIC_APP_URL || "").replace(/\/$/, "");
-  const link = base ? `${base}/` : "";
+export function montarConteudoEmailRelatorio(
+  relatorio: RelatorioDoc,
+  linkCompartilhavel = "",
+) {
+  const link = String(linkCompartilhavel || "").trim();
   const tipo = normalizarTipoControlePasta(relatorio.tipoControle);
   const os = String(relatorio.numeroOs || relatorio.id || "—");
   const empresa = String(relatorio.empresa || "—");
@@ -71,7 +78,7 @@ export function montarConteudoEmailRelatorio(relatorio: RelatorioDoc) {
     "Um novo relatório foi registrado.",
     "",
     ...detalhes.map(([rotulo, valor]) => `${rotulo}: ${valor}`),
-    link ? `\nAcesse: ${link}` : "",
+    link ? `\nAcesse o relatório: ${link}` : "",
   ].filter(Boolean).join("\n");
 
   const html = `
@@ -106,7 +113,7 @@ export function montarConteudoEmailRelatorio(relatorio: RelatorioDoc) {
           <tr>
             <td style="padding:18px 26px 28px;">
               <a href="${escaparHtml(link)}" style="display:inline-block;background:#156332;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;border-radius:12px;padding:13px 18px;box-shadow:0 1px 2px rgba(5,55,25,.18);">
-                Abrir painel de relatórios
+                Abrir relatório
               </a>
             </td>
           </tr>` : ""}
@@ -134,6 +141,9 @@ export async function notificarCriacaoRelatorio(
   const para = destinatariosPorTipo(empresa?.notificacoesEmail, relatorio.tipoControle);
   if (!para.length) return { enviado: false as const, motivo: "sem destinatários" };
 
-  const conteudo = montarConteudoEmailRelatorio(relatorio);
+  const { token, compartilhamento } = gerarTokenCompartilhamento();
+  await putRelatorio({ ...relatorio, compartilhamento });
+  const link = urlPublicaCompartilhamento(token);
+  const conteudo = montarConteudoEmailRelatorio(relatorio, link);
   return enviarEmail({ para, ...conteudo });
 }
