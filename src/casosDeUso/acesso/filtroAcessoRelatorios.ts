@@ -54,3 +54,42 @@ export function usuarioPodeVerTipo(
   if (!liberados.length) return true;
   return liberados.includes(tipoControle);
 }
+
+/** Mesma regra de filtroAcessoRelatorios, em predicado JS (DynamoDB). */
+export function relatorioVisivelPara(
+  perfil: {
+    role?: string;
+    empresas?: string[];
+    tiposControle?: string[];
+  },
+  relatorio: { empresa?: string; tipoControle?: string },
+) {
+  const role = perfil.role || "leitor";
+  const empresas = Array.isArray(perfil.empresas) ? perfil.empresas : [];
+  const tiposControle = Array.isArray(perfil.tiposControle) ? perfil.tiposControle : [];
+
+  if (rolesEscrita.has(role) && !empresas.length) {
+    // acesso global a empresas
+  } else if (!empresas.length) {
+    return false;
+  } else if (!empresas.includes(String(relatorio.empresa || ""))) {
+    return false;
+  }
+
+  if (tiposControle.length && !tiposControle.includes(String(relatorio.tipoControle || ""))) {
+    return false;
+  }
+
+  return true;
+}
+
+export function empresaVisivelPara(
+  perfil: { role?: string; empresas?: string[] },
+  empresaNome: string,
+) {
+  const role = perfil.role || "leitor";
+  const empresas = Array.isArray(perfil.empresas) ? perfil.empresas : [];
+  if (rolesEscrita.has(role) && !empresas.length) return true;
+  if (!empresas.length) return false;
+  return empresas.includes(empresaNome);
+}

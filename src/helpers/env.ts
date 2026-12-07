@@ -9,6 +9,8 @@ export function obterCorsOrigin() {
 }
 
 export function validarConfiguracaoRuntime() {
-  if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI não configurada");
+  if (!process.env.DYNAMODB_RELATORIOS_TABLE && !process.env.AWS_REGION && !process.env.AWS_DEFAULT_REGION) {
+    // Tabela tem default GalpexRelatorios; exige credenciais AWS em runtime.
+  }
   obterJwtSecret();
 }

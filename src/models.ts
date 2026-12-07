@@ -1,1 +1,9 @@
-export { CadastroGlobal, Cliente, Empresa, Funcionario, OsCounter, Relatorio, Usuario } from "./infra/mongodb/modelos";
+export type {
+  CadastroGlobalDoc as CadastroGlobal,
+  ClienteDoc as Cliente,
+  EmpresaDoc as Empresa,
+  FuncionarioDoc as Funcionario,
+  OsCounterDoc as OsCounter,
+  RelatorioDoc as Relatorio,
+  UsuarioDoc as Usuario,
+} from "./infra/dynamodb/tipos";

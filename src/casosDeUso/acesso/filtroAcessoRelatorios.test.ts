@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   filtroAcessoRelatorios,
   normalizarTiposControle,
+  relatorioVisivelPara,
   usuarioPodeVerTipo,
 } from "./filtroAcessoRelatorios";
 
@@ -65,5 +66,24 @@ describe("normalizarTiposControle", () => {
       normalizarTiposControle({ tiposControle: [" Fumigação ", "Fumigação", "", "Carregamento"] }),
       ["Fumigação", "Carregamento"],
     );
+  });
+});
+
+describe("relatorioVisivelPara", () => {
+  it("admin global vê qualquer empresa", () => {
+    assert.equal(
+      relatorioVisivelPara(
+        { role: "admin", empresas: [], tiposControle: [] },
+        { empresa: "Mogiana", tipoControle: "Fumigação" },
+      ),
+      true,
+    );
+  });
+
+  it("leitor só vê empresa e tipos liberados", () => {
+    const perfil = { role: "leitor", empresas: ["Mogiana"], tiposControle: ["Fumigação"] };
+    assert.equal(relatorioVisivelPara(perfil, { empresa: "Mogiana", tipoControle: "Fumigação" }), true);
+    assert.equal(relatorioVisivelPara(perfil, { empresa: "Outra", tipoControle: "Fumigação" }), false);
+    assert.equal(relatorioVisivelPara(perfil, { empresa: "Mogiana", tipoControle: "Carregamento" }), false);
   });
 });

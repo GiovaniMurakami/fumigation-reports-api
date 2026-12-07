@@ -77,10 +77,13 @@ export const validarUsuarioSchema = z.object({
 
 const listaTextoSchema = z.array(z.string().trim().min(1).max(160)).max(200).default([]);
 
+const emailListaSchema = z.array(z.string().trim().email().max(160)).max(20).default([]);
+
 export const empresaSchema = z.object({
   nome: z.string().trim().min(2).max(120),
   unidades: listaTextoSchema,
   areasSetores: listaTextoSchema,
+  notificacoesEmail: z.record(z.string().trim().min(1).max(120), emailListaSchema).default({}),
 });
 
 export const cadastroGlobalSchema = z.object({

@@ -5,28 +5,48 @@ import jwt from "jsonwebtoken";
 import { v4 as uuid } from "uuid";
 import { z } from "zod";
 import {
-  filtroAcessoRelatorios as montarFiltroAcessoRelatorios,
+  empresaVisivelPara,
   normalizarEmpresasPerfil,
   normalizarTiposControle,
+  relatorioVisivelPara,
 } from "../../../casosDeUso/acesso/filtroAcessoRelatorios";
 import { cadastrarRelatorio, ErroCadastroRelatorio, resolverEmpresaRelatorio } from "../../../casosDeUso/relatorio/cadastrarRelatorio";
+import {
+  agregarPastasDeRelatorios,
+  ordenarRelatorios,
+  relatorioBateFiltros,
+} from "../../../casosDeUso/relatorio/filtrarRelatorios";
+import { notificarCriacaoRelatorio } from "../../../casosDeUso/relatorio/notificarRelatorio";
 import { mesclarPastasAgregadas } from "../../../casosDeUso/relatorio/pastasRelatorios";
 import {
-  estagiosAgregacaoSemanal,
+  agregarRelatoriosSemanais,
   montarSemanasRelatorios,
 } from "../../../casosDeUso/relatorio/semanaisRelatorios";
 import { comFotosAssinadas } from "../../../casosDeUso/relatorio/serializarRelatorio";
 import { obterJwtSecret } from "../../../helpers/env";
-import { escaparRegex, normalizarLote } from "../../../helpers/texto";
+import { normalizarLote } from "../../../helpers/texto";
 import { tokenHash } from "../../../helpers/token";
-import { CadastroGlobal, Cliente, Empresa, Funcionario, Relatorio, Usuario } from "../../mongodb/modelos";
+import * as repo from "../../dynamodb/repositorio";
+import type {
+  CadastroGlobalDoc,
+  ClienteDoc,
+  EmpresaDoc,
+  FuncionarioDoc,
+  RelatorioDoc,
+  UsuarioDoc,
+} from "../../dynamodb/tipos";
 import { assinarUrlObjeto, gerarUrlUploadFoto } from "../../services/s3Servico";
+import {
+  baixarEstoqueCarregamento,
+  ehCarregamento,
+  estornarEstoqueCarregamento,
+} from "../../services/estoqueServico";
 import { autenticarJwt } from "./middlewares/autenticarJwt";
 import { atualizarRelatorioSchema, cadastroGlobalSchema, cadastroSchema, clientesSchema, empresaSchema, funcionariosSchema, loginSchema, refreshTokenSchema, relatorioSchema, uploadFotoSchema, validarUsuarioSchema } from "./schemas";
 
 const rolesEscrita = new Set(["admin", "funcionario"]);
 
-const perfilUsuario = (usuario: any) => {
+const perfilUsuario = (usuario: UsuarioDoc) => {
   const empresas = normalizarEmpresasPerfil(usuario);
   return {
     id: usuario.id,
@@ -40,7 +60,7 @@ const perfilUsuario = (usuario: any) => {
   };
 };
 
-const usuarioPublico = (usuario: any) => {
+const usuarioPublico = (usuario: UsuarioDoc) => {
   const perfil = perfilUsuario(usuario);
   return {
     id: perfil.id,
@@ -54,22 +74,27 @@ const usuarioPublico = (usuario: any) => {
   };
 };
 
-const empresaPublica = (empresa: any) => {
-  const item = empresa.toObject ? empresa.toObject() : empresa;
-  const { _id, ...publico } = item;
-  return publico;
+const empresaPublica = (empresa: EmpresaDoc) => {
+  const { id, nome, unidades, areasSetores, notificacoesEmail, createdAt, updatedAt } = empresa;
+  return {
+    id,
+    nome,
+    unidades: unidades || [],
+    areasSetores: areasSetores || [],
+    notificacoesEmail: notificacoesEmail || {},
+    createdAt,
+    updatedAt,
+  };
 };
 
-const funcionarioPublico = (funcionario: any) => {
-  const item = funcionario.toObject ? funcionario.toObject() : funcionario;
-  const { _id, ...publico } = item;
-  return publico;
+const funcionarioPublico = (funcionario: FuncionarioDoc) => {
+  const { id, nome, ativo, createdAt, updatedAt } = funcionario;
+  return { id, nome, ativo, createdAt, updatedAt };
 };
 
-const clientePublico = (cliente: any) => {
-  const item = cliente.toObject ? cliente.toObject() : cliente;
-  const { _id, ...publico } = item;
-  return publico;
+const clientePublico = (cliente: ClienteDoc) => {
+  const { id, nome, ativo, createdAt, updatedAt } = cliente;
+  return { id, nome, ativo, createdAt, updatedAt };
 };
 
 const limparLista = (itens: string[]) => [...new Set(itens.map(item => item.trim()).filter(Boolean))];
@@ -79,6 +104,12 @@ const limitePadraoRelatorios = 20;
 const limiteMaximoRelatorios = 100;
 const accessTokenDuracao = "8h";
 const refreshTokenDias = 30;
+
+function asDate(value: unknown): Date | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 export function criarRotas(app: Express) {
   app.get("/health", (_req, res) => res.json({ status: "ok" }));
@@ -118,17 +149,21 @@ export function criarRotas(app: Express) {
     if (!parsed.success) return res.status(400).json({ mensagem: "Dados inválidos.", erros: z.flattenError(parsed.error).fieldErrors });
 
     const email = parsed.data.email.toLowerCase();
-    if (await Usuario.exists({ email })) return res.status(409).json({ mensagem: "E-mail já cadastrado." });
-    const primeiroUsuario = (await Usuario.estimatedDocumentCount()) === 0;
+    if (await repo.getUsuarioByEmail(email)) return res.status(409).json({ mensagem: "E-mail já cadastrado." });
+    const primeiroUsuario = (await repo.contarPorTipo("usuario")) === 0;
 
-    const usuario = await Usuario.create({
+    const usuario = await repo.putUsuario({
       id: uuid(),
       nome: parsed.data.nome,
       email,
       senhaHash: await bcrypt.hash(parsed.data.senha, 12),
       empresa: "",
+      empresas: [],
+      tiposControle: [],
       role: primeiroUsuario ? "admin" : "leitor",
       status: primeiroUsuario ? "ativo" : "pendente",
+      refreshTokenHash: "",
+      refreshTokenExpiraEm: null,
     });
 
     res.status(201).json({
@@ -143,7 +178,7 @@ export function criarRotas(app: Express) {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ mensagem: "E-mail e senha são obrigatórios." });
 
-    const usuario = await Usuario.findOne({ email: parsed.data.email.toLowerCase() });
+    const usuario = await repo.getUsuarioByEmail(parsed.data.email.toLowerCase());
     if (!usuario || !(await bcrypt.compare(parsed.data.senha, usuario.senhaHash))) {
       return res.status(401).json({ mensagem: "E-mail ou senha inválidos." });
     }
@@ -160,10 +195,7 @@ export function criarRotas(app: Express) {
     const parsed = refreshTokenSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ mensagem: "Refresh token inválido." });
 
-    const usuario = await Usuario.findOne({
-      refreshTokenHash: tokenHash(parsed.data.refreshToken),
-      refreshTokenExpiraEm: { $gt: new Date() },
-    });
+    const usuario = await repo.getUsuarioByRefreshHash(tokenHash(parsed.data.refreshToken));
     if (!usuario) return res.status(401).json({ mensagem: "Sessão inválida ou expirada." });
 
     if (perfilUsuario(usuario).status !== "ativo") {
@@ -177,10 +209,7 @@ export function criarRotas(app: Express) {
   app.post("/auth/logout", async (req, res) => {
     const parsed = refreshTokenSchema.safeParse(req.body);
     if (parsed.success) {
-      await Usuario.updateOne(
-        { refreshTokenHash: tokenHash(parsed.data.refreshToken) },
-        { $set: { refreshTokenHash: "", refreshTokenExpiraEm: null } },
-      );
+      await repo.clearRefreshByHash(tokenHash(parsed.data.refreshToken));
     }
     res.status(204).send();
   });
@@ -189,7 +218,8 @@ export function criarRotas(app: Express) {
     const admin = await exigirAdmin(req, res);
     if (!admin) return;
 
-    const usuarios = await Usuario.find({}).sort({ createdAt: -1 }).lean();
+    const usuarios = (await repo.listByTipo<UsuarioDoc>("usuario"))
+      .sort((a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime());
     res.json({ itens: usuarios.map(usuarioPublico) });
   });
 
@@ -197,7 +227,9 @@ export function criarRotas(app: Express) {
     const admin = await exigirAdmin(req, res);
     if (!admin) return;
 
-    const usuarios = await Usuario.find({ status: "pendente" }).sort({ createdAt: -1 }).lean();
+    const usuarios = (await repo.listByTipo<UsuarioDoc>("usuario"))
+      .filter((item) => item.status === "pendente")
+      .sort((a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime());
     res.json({ itens: usuarios.map(usuarioPublico) });
   });
 
@@ -213,23 +245,20 @@ export function criarRotas(app: Express) {
       return res.status(400).json({ mensagem: "Usuários com permissão de leitura devem estar vinculados a pelo menos uma empresa." });
     }
 
-    const usuario = await Usuario.findOneAndUpdate(
-      { id: req.params.id },
-      {
-        $set: {
-          empresa: empresas[0] || "",
-          empresas,
-          tiposControle,
-          role: parsed.data.role,
-          status: "ativo",
-          validadoPor: admin.id,
-          validadoEm: new Date(),
-        },
-      },
-      { new: true },
-    );
+    const atual = await repo.getById<UsuarioDoc>("usuario", String(req.params.id));
+    if (!atual) return res.status(404).json({ mensagem: "Usuário não encontrado." });
 
-    if (!usuario) return res.status(404).json({ mensagem: "Usuário não encontrado." });
+    const usuario = await repo.putUsuario({
+      ...atual,
+      empresa: empresas[0] || "",
+      empresas,
+      tiposControle,
+      role: parsed.data.role,
+      status: "ativo",
+      validadoPor: admin.id,
+      validadoEm: new Date().toISOString(),
+    });
+
     res.json({ usuario: usuarioPublico(usuario) });
   });
 
@@ -241,10 +270,10 @@ export function criarRotas(app: Express) {
       return res.status(400).json({ mensagem: "Você não pode excluir o próprio usuário." });
     }
 
-    const usuario = await Usuario.findOne({ id: req.params.id });
+    const usuario = await repo.getById<UsuarioDoc>("usuario", String(req.params.id));
     if (!usuario) return res.status(404).json({ mensagem: "Usuário não encontrado." });
 
-    await Usuario.deleteOne({ id: req.params.id });
+    await repo.deleteById("usuario", usuario.id);
     res.json({
       mensagem: usuario.status === "pendente"
         ? "Cadastro recusado e usuário excluído."
@@ -257,8 +286,10 @@ export function criarRotas(app: Express) {
     const usuario = await exigirUsuarioAtivo(req, res);
     if (!usuario) return;
 
-    const filtro = filtroAcessoEmpresas(usuario);
-    const empresas = await Empresa.find(filtro).sort({ nome: 1 }).lean();
+    const perfil = perfilUsuario(usuario);
+    const empresas = (await repo.listByTipo<EmpresaDoc>("empresa"))
+      .filter((empresa) => empresaVisivelPara(perfil, empresa.nome))
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
     res.json({ itens: empresas.map(empresaPublica) });
   });
 
@@ -268,9 +299,11 @@ export function criarRotas(app: Express) {
 
     const parsed = empresaSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ mensagem: "Revise os dados da empresa.", erros: z.flattenError(parsed.error).fieldErrors });
-    if (await Empresa.exists({ nome: parsed.data.nome })) return res.status(409).json({ mensagem: "Empresa já cadastrada." });
+    if (await repo.empresaExistePorNome(parsed.data.nome.trim())) {
+      return res.status(409).json({ mensagem: "Empresa já cadastrada." });
+    }
 
-    const empresa = await Empresa.create(normalizarEmpresaPayload(parsed.data));
+    const empresa = await repo.putEmpresa(normalizarEmpresaPayload(parsed.data));
     res.status(201).json({ empresa: empresaPublica(empresa) });
   });
 
@@ -282,13 +315,13 @@ export function criarRotas(app: Express) {
     if (!parsed.success) return res.status(400).json({ mensagem: "Revise os dados da empresa.", erros: z.flattenError(parsed.error).fieldErrors });
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
 
-    const empresa = await Empresa.findOneAndUpdate(
-      { id },
-      { $set: normalizarEmpresaPayload(parsed.data, id) },
-      { new: true, upsert: false },
-    );
+    const atual = await repo.getById<EmpresaDoc>("empresa", id);
+    if (!atual) return res.status(404).json({ mensagem: "Empresa não encontrada." });
 
-    if (!empresa) return res.status(404).json({ mensagem: "Empresa não encontrada." });
+    const empresa = await repo.putEmpresa({
+      ...atual,
+      ...normalizarEmpresaPayload(parsed.data, id),
+    });
     res.json({ empresa: empresaPublica(empresa) });
   });
 
@@ -306,11 +339,7 @@ export function criarRotas(app: Express) {
     const parsed = cadastroGlobalSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ mensagem: "Revise os cadastros globais.", erros: z.flattenError(parsed.error).fieldErrors });
 
-    const cadastro = await CadastroGlobal.findOneAndUpdate(
-      { id: cadastroGlobalId },
-      { $set: normalizarCadastroGlobalPayload(parsed.data) },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    ).lean();
+    const cadastro = await repo.putCadastroGlobal(normalizarCadastroGlobalPayload(parsed.data));
     res.json({ cadastro });
   });
 
@@ -318,7 +347,9 @@ export function criarRotas(app: Express) {
     const usuario = await exigirUsuarioAtivo(req, res);
     if (!usuario) return;
 
-    const funcionarios = await Funcionario.find({ ativo: true }).sort({ nome: 1 }).lean();
+    const funcionarios = (await repo.listByTipo<FuncionarioDoc>("funcionario"))
+      .filter((item) => item.ativo !== false)
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
     res.json({ itens: funcionarios.map(funcionarioPublico) });
   });
 
@@ -330,13 +361,7 @@ export function criarRotas(app: Express) {
     if (!parsed.success) return res.status(400).json({ mensagem: "Revise os funcionários.", erros: z.flattenError(parsed.error).fieldErrors });
 
     const nomes = limparLista(parsed.data.funcionarios);
-    await Funcionario.updateMany({}, { $set: { ativo: false } });
-    await Promise.all(nomes.map(nome => Funcionario.findOneAndUpdate(
-      { nome },
-      { $set: { nome, ativo: true }, $setOnInsert: { id: uuid() } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    )));
-    const funcionarios = await Funcionario.find({ ativo: true }).sort({ nome: 1 }).lean();
+    const funcionarios = await repo.sincronizarListaPorNome("funcionario", nomes) as FuncionarioDoc[];
     res.json({ itens: funcionarios.map(funcionarioPublico) });
   });
 
@@ -344,7 +369,9 @@ export function criarRotas(app: Express) {
     const usuario = await exigirUsuarioAtivo(req, res);
     if (!usuario) return;
 
-    const clientes = await Cliente.find({ ativo: true }).sort({ nome: 1 }).lean();
+    const clientes = (await repo.listByTipo<ClienteDoc>("cliente"))
+      .filter((item) => item.ativo !== false)
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
     res.json({ itens: clientes.map(clientePublico) });
   });
 
@@ -356,13 +383,7 @@ export function criarRotas(app: Express) {
     if (!parsed.success) return res.status(400).json({ mensagem: "Revise os clientes.", erros: z.flattenError(parsed.error).fieldErrors });
 
     const nomes = limparLista(parsed.data.clientes);
-    await Cliente.updateMany({}, { $set: { ativo: false } });
-    await Promise.all(nomes.map(nome => Cliente.findOneAndUpdate(
-      { nome },
-      { $set: { nome, ativo: true }, $setOnInsert: { id: uuid() } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    )));
-    const clientes = await Cliente.find({ ativo: true }).sort({ nome: 1 }).lean();
+    const clientes = await repo.sincronizarListaPorNome("cliente", nomes) as ClienteDoc[];
     res.json({ itens: clientes.map(clientePublico) });
   });
 
@@ -397,6 +418,28 @@ export function criarRotas(app: Express) {
 
     try {
       const relatorio = await cadastrarRelatorio(perfilUsuario(usuario), parsed.data);
+      if (ehCarregamento(relatorio.tipoControle || "")) {
+        try {
+          await baixarEstoqueCarregamento({
+            relatorioId: relatorio.id,
+            produto: relatorio.produto || "",
+            lotesQuantidades: relatorio.lotesQuantidades || [],
+            usuarioId: perfilUsuario(usuario).id,
+            usuarioNome: perfilUsuario(usuario).nome,
+          });
+        } catch (estoqueError: any) {
+          await repo.deleteById("relatorio", relatorio.id);
+          return res.status(estoqueError.status || 502).json({
+            mensagem: estoqueError.message || "Não foi possível dar baixa no estoque.",
+          });
+        }
+      }
+      try {
+        const empresas = await repo.listByTipo<EmpresaDoc>("empresa");
+        await notificarCriacaoRelatorio(relatorio, empresas);
+      } catch (emailError) {
+        console.error("Falha ao notificar criação de relatório por e-mail:", emailError);
+      }
       res.status(201).json(await comFotosAssinadas(relatorio));
     } catch (error) {
       if (error instanceof ErroCadastroRelatorio) return res.status(error.status).json({ mensagem: error.message });
@@ -404,48 +447,52 @@ export function criarRotas(app: Express) {
     }
   });
 
+  app.get("/estoque/disponivel", autenticarJwt, async (req, res) => {
+    const usuario = await exigirUsuarioAtivo(req, res);
+    if (!usuario) return;
+
+    const base = (process.env.ESTOQUE_API_URL || "").replace(/\/$/, "");
+    const serviceKey = process.env.ESTOQUE_SERVICE_KEY || "";
+    if (!base || !serviceKey) {
+      return res.json({ itens: [], mensagem: "Integração de estoque não configurada." });
+    }
+
+    const params = new URLSearchParams();
+    params.set("status", "disponivel");
+    if (typeof req.query.lote === "string" && req.query.lote.trim()) {
+      params.set("lote", req.query.lote.trim());
+    }
+
+    try {
+      const authHeader = req.headers.authorization || "";
+      const response = await fetch(`${base}/estoque?${params.toString()}`, {
+        headers: { Authorization: authHeader },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        return res.status(response.status).json({
+          mensagem: data.mensagem || "Falha ao consultar estoque.",
+        });
+      }
+      res.json(data);
+    } catch (error) {
+      console.error(error);
+      res.status(502).json({ mensagem: "Estoque indisponível no momento." });
+    }
+  });
+
   app.get("/relatorios", autenticarJwt, async (req, res) => {
     const usuario = await exigirUsuarioAtivo(req, res);
     if (!usuario) return;
 
-    const lote = typeof req.query.lote === "string" ? normalizarLote(req.query.lote) : "";
-    const dataOs = typeof req.query.dataOs === "string" ? chaveDataOsQuery(req.query.dataOs) : "";
-    const tipoControle = typeof req.query.tipoControle === "string" ? req.query.tipoControle.trim() : "";
-    const ordenar = req.query.ordenar === "criados" ? "criados" : "";
-    const filtro: any = filtroAcessoRelatorios(usuario);
-    if (lote) {
-      const termo = escaparRegex(lote);
-      filtro.$or = [
-        { lotes: { $regex: termo, $options: "i" } },
-        { numeroOs: { $regex: termo, $options: "i" } },
-        { tipoControle: { $regex: termo, $options: "i" } },
-        { unidadeCliente: { $regex: termo, $options: "i" } },
-        { cliente: { $regex: termo, $options: "i" } },
-        { produto: { $regex: termo, $options: "i" } },
-        { quantidade: { $regex: termo, $options: "i" } },
-        { "lotesQuantidades.lote": { $regex: termo, $options: "i" } },
-        { "lotesQuantidades.quantidade": { $regex: termo, $options: "i" } },
-        { placaVeiculo: { $regex: termo, $options: "i" } },
-      ];
-    }
-    if (dataOs) filtro.numeroOs = { $regex: `^OS-${dataOs}/` };
-    if (tipoControle) {
-      const tiposControle = tipoControle === "Arm. Feromônio - Lepidópteros"
-        ? [tipoControle, "Arm. Feromônio - Epdópterus"]
-        : [tipoControle];
-      filtro.tipoControle = { $in: tiposControle };
-    }
-
+    const filtrados = await carregarRelatoriosFiltrados(usuario, req);
+    const ordenar = req.query.ordenar === "criados" ? "criados" : "tratamento";
+    const ordenados = ordenarRelatorios(filtrados, ordenar);
     const paginacao = obterPaginacao(req);
-    const [itens, total] = await Promise.all([
-      Relatorio.find(filtro)
-        .sort(ordenar === "criados" ? { createdAt: -1 } : { dataTratamento: -1 })
-        .skip((paginacao.pagina - 1) * paginacao.limite)
-        .limit(paginacao.limite)
-        .lean(),
-      Relatorio.countDocuments(filtro),
-    ]);
-    const totalPaginas = Math.ceil(total / paginacao.limite);
+    const total = ordenados.length;
+    const totalPaginas = Math.ceil(total / paginacao.limite) || 1;
+    const inicio = (paginacao.pagina - 1) * paginacao.limite;
+    const itens = ordenados.slice(inicio, inicio + paginacao.limite);
 
     res.json({
       itens: await Promise.all(itens.map(comFotosAssinadas)),
@@ -464,49 +511,8 @@ export function criarRotas(app: Express) {
     const usuario = await exigirUsuarioAtivo(req, res);
     if (!usuario) return;
 
-    const lote = typeof req.query.lote === "string" ? normalizarLote(req.query.lote) : "";
-    const dataOs = typeof req.query.dataOs === "string" ? chaveDataOsQuery(req.query.dataOs) : "";
-    const filtro: any = filtroAcessoRelatorios(usuario);
-    if (lote) {
-      const termo = escaparRegex(lote);
-      filtro.$or = [
-        { lotes: { $regex: termo, $options: "i" } },
-        { numeroOs: { $regex: termo, $options: "i" } },
-        { tipoControle: { $regex: termo, $options: "i" } },
-        { unidadeCliente: { $regex: termo, $options: "i" } },
-        { cliente: { $regex: termo, $options: "i" } },
-        { produto: { $regex: termo, $options: "i" } },
-        { quantidade: { $regex: termo, $options: "i" } },
-        { "lotesQuantidades.lote": { $regex: termo, $options: "i" } },
-        { "lotesQuantidades.quantidade": { $regex: termo, $options: "i" } },
-        { placaVeiculo: { $regex: termo, $options: "i" } },
-      ];
-    }
-    if (dataOs) filtro.numeroOs = { $regex: `^OS-${dataOs}/` };
-
-    const agregados = await Relatorio.aggregate([
-      { $match: filtro },
-      { $sort: { dataTratamento: -1 } },
-      {
-        $group: {
-          _id: "$tipoControle",
-          total: { $sum: 1 },
-          latestDate: { $max: "$dataTratamento" },
-          coverChave: { $first: { $arrayElemAt: ["$fotos.chave", 0] } },
-          coverUrl: { $first: { $arrayElemAt: ["$fotos.url", 0] } },
-        },
-      },
-    ]);
-
-    const pastas = mesclarPastasAgregadas(
-      agregados.map((row: any) => ({
-        tipoControle: row._id,
-        total: row.total,
-        latestDate: row.latestDate,
-        coverChave: row.coverChave || "",
-        coverUrl: row.coverUrl || "",
-      })),
-    );
+    const filtrados = await carregarRelatoriosFiltrados(usuario, req);
+    const pastas = mesclarPastasAgregadas(agregarPastasDeRelatorios(filtrados));
 
     res.json({
       pastas: await Promise.all(
@@ -524,49 +530,8 @@ export function criarRotas(app: Express) {
     const usuario = await exigirUsuarioAtivo(req, res);
     if (!usuario) return;
 
-    const lote = typeof req.query.lote === "string" ? normalizarLote(req.query.lote) : "";
-    const dataOs = typeof req.query.dataOs === "string" ? chaveDataOsQuery(req.query.dataOs) : "";
-    const filtro: any = filtroAcessoRelatorios(usuario);
-    if (lote) {
-      const termo = escaparRegex(lote);
-      filtro.$or = [
-        { lotes: { $regex: termo, $options: "i" } },
-        { numeroOs: { $regex: termo, $options: "i" } },
-        { tipoControle: { $regex: termo, $options: "i" } },
-        { unidadeCliente: { $regex: termo, $options: "i" } },
-        { cliente: { $regex: termo, $options: "i" } },
-        { produto: { $regex: termo, $options: "i" } },
-        { quantidade: { $regex: termo, $options: "i" } },
-        { "lotesQuantidades.lote": { $regex: termo, $options: "i" } },
-        { "lotesQuantidades.quantidade": { $regex: termo, $options: "i" } },
-        { placaVeiculo: { $regex: termo, $options: "i" } },
-      ];
-    }
-    if (dataOs) filtro.numeroOs = { $regex: `^OS-${dataOs}/` };
-
-    const agregados = await Relatorio.aggregate([
-      { $match: filtro },
-      ...estagiosAgregacaoSemanal(),
-    ]);
-
-    const semanas = montarSemanasRelatorios(
-      agregados.map((row: any) => ({
-        weekStart: row._id?.weekStart ?? null,
-        empresa: row._id?.empresa,
-        cliente: row._id?.cliente,
-        tipoControle: row._id?.tipoControle,
-        total: row.total,
-        lotes: row.lotes,
-        numerosOs: row.numerosOs,
-        produtos: row.produtos,
-        quantidades: row.quantidades,
-        primeiraData: row.primeiraData ?? null,
-        ultimaData: row.ultimaData ?? null,
-        ids: row.ids,
-        itens: row.itens,
-      })),
-    );
-
+    const filtrados = await carregarRelatoriosFiltrados(usuario, req);
+    const semanas = montarSemanasRelatorios(agregarRelatoriosSemanais(filtrados));
     res.json({ semanas });
   });
 
@@ -580,13 +545,15 @@ export function criarRotas(app: Express) {
     const admin = await exigirAdmin(req, res);
     if (!admin) return;
 
-    const item = await Relatorio.findOne({ id: req.params.id, ...filtroAcessoRelatorios(admin) });
-    if (!item) return res.status(404).json({ mensagem: "Relatório não encontrado." });
+    const item = await repo.getById<RelatorioDoc>("relatorio", String(req.params.id));
+    if (!item || !relatorioVisivelPara(perfilUsuario(admin), item)) {
+      return res.status(404).json({ mensagem: "Relatório não encontrado." });
+    }
 
     const parsed = atualizarRelatorioSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ mensagem: "Revise os dados do relatório.", erros: z.flattenError(parsed.error).fieldErrors });
 
-    const update: any = {};
+    const update: Partial<RelatorioDoc> = {};
     const data = parsed.data;
     const camposTexto = [
       "cliente",
@@ -609,11 +576,11 @@ export function criarRotas(app: Express) {
     for (const campo of camposTexto) {
       if (data[campo] !== undefined) update[campo] = data[campo]?.trim() || "";
     }
-    if (data.dataTratamento !== undefined) update.dataTratamento = new Date(data.dataTratamento);
-    if (data.dataInicio !== undefined) update.dataInicio = data.dataInicio ? new Date(data.dataInicio) : null;
-    if (data.dataFim !== undefined) update.dataFim = data.dataFim ? new Date(data.dataFim) : null;
-    const dataInicioFinal = update.dataInicio !== undefined ? update.dataInicio : item.dataInicio;
-    const dataFimFinal = update.dataFim !== undefined ? update.dataFim : item.dataFim;
+    if (data.dataTratamento !== undefined) update.dataTratamento = new Date(data.dataTratamento).toISOString();
+    if (data.dataInicio !== undefined) update.dataInicio = data.dataInicio ? new Date(data.dataInicio).toISOString() : null;
+    if (data.dataFim !== undefined) update.dataFim = data.dataFim ? new Date(data.dataFim).toISOString() : null;
+    const dataInicioFinal = asDate(update.dataInicio !== undefined ? update.dataInicio : item.dataInicio);
+    const dataFimFinal = asDate(update.dataFim !== undefined ? update.dataFim : item.dataFim);
     if (dataInicioFinal && dataFimFinal && dataFimFinal < dataInicioFinal) {
       return res.status(400).json({ mensagem: "A data de fim não pode ser anterior à data de início." });
     }
@@ -632,14 +599,14 @@ export function criarRotas(app: Express) {
       update.lotes = [
         ...new Set([
           ...lotesBase,
-          ...((update.lotesQuantidades || item.lotesQuantidades || []).map((linha: any) => linha.lote)),
-          update.numeroOs || item.numeroOs,
+          ...((update.lotesQuantidades || item.lotesQuantidades || []).map((linha) => linha.lote)),
+          update.numeroOs || item.numeroOs || "",
         ].map(normalizarLote).filter(Boolean)),
       ];
     }
     if (data.dados !== undefined) update.dados = data.dados;
     if (data.fotos !== undefined) {
-      const fotosExistentes = new Set((item.fotos || []).map((foto: any) => foto.chave));
+      const fotosExistentes = new Set((item.fotos || []).map((foto) => foto.chave));
       const fotosInvalidas = data.fotos.filter((foto) =>
         !fotosExistentes.has(foto.chave) && !foto.chave.startsWith(`fumigacao/${req.usuarioId}/`),
       );
@@ -649,20 +616,55 @@ export function criarRotas(app: Express) {
       update.fotos = data.fotos;
     }
 
-    item.set(update);
-    await item.save();
-    res.json(await comFotosAssinadas(item));
+    const salvo = await repo.putRelatorio({ ...item, ...update });
+
+    const tipoFinal = update.tipoControle !== undefined ? update.tipoControle : salvo.tipoControle;
+    if (ehCarregamento(tipoFinal || "") && (data.lotesQuantidades !== undefined || data.produto !== undefined)) {
+      try {
+        await baixarEstoqueCarregamento({
+          relatorioId: salvo.id,
+          produto: salvo.produto || "",
+          lotesQuantidades: salvo.lotesQuantidades || [],
+          usuarioId: perfilUsuario(admin).id,
+          usuarioNome: perfilUsuario(admin).nome,
+        });
+      } catch (estoqueError: any) {
+        return res.status(estoqueError.status || 502).json({
+          mensagem: estoqueError.message || "Relatório salvo, mas a baixa de estoque falhou.",
+          relatorio: await comFotosAssinadas(salvo),
+        });
+      }
+    }
+
+    res.json(await comFotosAssinadas(salvo));
   });
 
   app.delete("/relatorios/:id", autenticarJwt, async (req, res) => {
     const admin = await exigirAdmin(req, res);
     if (!admin) return;
 
-    const result = await Relatorio.deleteOne({ id: req.params.id, ...filtroAcessoRelatorios(admin) });
-    if (!result.deletedCount) return res.status(404).json({ mensagem: "Relatório não encontrado." });
+    const item = await repo.getById<RelatorioDoc>("relatorio", String(req.params.id));
+    if (!item || !relatorioVisivelPara(perfilUsuario(admin), item)) {
+      return res.status(404).json({ mensagem: "Relatório não encontrado." });
+    }
+
+    if (ehCarregamento(item.tipoControle || "")) {
+      try {
+        await estornarEstoqueCarregamento({
+          relatorioId: item.id,
+          usuarioId: perfilUsuario(admin).id,
+          usuarioNome: perfilUsuario(admin).nome,
+        });
+      } catch (estoqueError: any) {
+        return res.status(estoqueError.status || 502).json({
+          mensagem: estoqueError.message || "Não foi possível estornar o estoque deste carregamento.",
+        });
+      }
+    }
+
+    await repo.deleteById("relatorio", item.id);
     res.status(204).send();
   });
-
 
   app.post("/relatorios/:id/compartilhar", autenticarJwt, async (req, res) => {
     const usuario = await exigirEscrita(req, res);
@@ -672,8 +674,14 @@ export function criarRotas(app: Express) {
     if (!item) return;
 
     const token = crypto.randomBytes(32).toString("base64url");
-    item.compartilhamento = { tokenHash: tokenHash(token), ativo: true, criadoEm: new Date() };
-    await item.save();
+    await repo.putRelatorio({
+      ...item,
+      compartilhamento: {
+        tokenHash: tokenHash(token),
+        ativo: true,
+        criadoEm: new Date().toISOString(),
+      },
+    });
 
     const base = (process.env.PUBLIC_APP_URL || "http://localhost:5173").replace(/\/$/, "");
     res.json({ url: `${base}/compartilhado/${token}` });
@@ -683,11 +691,19 @@ export function criarRotas(app: Express) {
     const usuario = await exigirEscrita(req, res);
     if (!usuario) return;
 
-    const result = await Relatorio.updateOne(
-      { id: req.params.id, ...filtroAcessoRelatorios(usuario) },
-      { $set: { "compartilhamento.ativo": false, "compartilhamento.tokenHash": null } },
-    );
-    if (!result.matchedCount) return res.status(404).json({ mensagem: "Relatório não encontrado." });
+    const item = await repo.getById<RelatorioDoc>("relatorio", String(req.params.id));
+    if (!item || !relatorioVisivelPara(perfilUsuario(usuario), item)) {
+      return res.status(404).json({ mensagem: "Relatório não encontrado." });
+    }
+
+    await repo.putRelatorio({
+      ...item,
+      compartilhamento: {
+        ...(item.compartilhamento || {}),
+        ativo: false,
+        tokenHash: null,
+      },
+    });
     res.status(204).send();
   });
 
@@ -696,15 +712,32 @@ export function criarRotas(app: Express) {
     if (!item) return;
     res.json(await comFotosAssinadas(item));
   });
+}
 
+async function carregarRelatoriosFiltrados(usuario: UsuarioDoc, req: Request) {
+  const lote = typeof req.query.lote === "string" ? normalizarLote(req.query.lote) : "";
+  const dataOs = typeof req.query.dataOs === "string" ? chaveDataOsQuery(req.query.dataOs) : "";
+  const tipoControle = typeof req.query.tipoControle === "string" ? req.query.tipoControle.trim() : "";
+  const tiposControle = tipoControle
+    ? (tipoControle === "Arm. Feromônio - Lepidópteros"
+      ? [tipoControle, "Arm. Feromônio - Epdópterus"]
+      : [tipoControle])
+    : undefined;
+
+  const perfil = perfilUsuario(usuario);
+  const todos = await repo.listRelatorios();
+  return todos.filter((item) =>
+    relatorioVisivelPara(perfil, item)
+    && relatorioBateFiltros(item, { lote, dataOs, tiposControle }),
+  );
 }
 
 async function buscarRelatorioUsuario(req: Request, res: Response) {
   const usuario = await exigirUsuarioAtivo(req, res);
   if (!usuario) return null;
 
-  const item = await Relatorio.findOne({ id: req.params.id, ...filtroAcessoRelatorios(usuario) });
-  if (!item) {
+  const item = await repo.getById<RelatorioDoc>("relatorio", String(req.params.id));
+  if (!item || !relatorioVisivelPara(perfilUsuario(usuario), item)) {
     res.status(404).json({ mensagem: "Relatório não encontrado." });
     return null;
   }
@@ -724,7 +757,7 @@ function normalizarInteiroQuery(valor: unknown, padrao: number, minimo: number, 
   return typeof maximo === "number" ? Math.min(numero, maximo) : numero;
 }
 
-async function gerarTokensSessao(usuario: any) {
+async function gerarTokensSessao(usuario: UsuarioDoc) {
   const perfil = perfilUsuario(usuario);
   const token = jwt.sign(
     { id: perfil.id, email: perfil.email, nome: perfil.nome, role: perfil.role },
@@ -734,9 +767,11 @@ async function gerarTokensSessao(usuario: any) {
   const refreshToken = crypto.randomBytes(48).toString("base64url");
   const refreshTokenExpiraEm = new Date(Date.now() + refreshTokenDias * 24 * 60 * 60 * 1000);
 
-  usuario.refreshTokenHash = tokenHash(refreshToken);
-  usuario.refreshTokenExpiraEm = refreshTokenExpiraEm;
-  await usuario.save();
+  await repo.putUsuario({
+    ...usuario,
+    refreshTokenHash: tokenHash(refreshToken),
+    refreshTokenExpiraEm: refreshTokenExpiraEm.toISOString(),
+  });
 
   return { token, refreshToken, refreshTokenExpiraEm };
 }
@@ -749,7 +784,7 @@ function chaveDataOsQuery(valor: string) {
 }
 
 async function usuarioAutenticado(req: Request, res: Response) {
-  const usuario = await Usuario.findOne({ id: req.usuarioId });
+  const usuario = await repo.getById<UsuarioDoc>("usuario", String(req.usuarioId || ""));
   if (!usuario) {
     res.status(401).json({ mensagem: "Sessão inválida ou expirada." });
     return null;
@@ -790,13 +825,20 @@ async function exigirAdmin(req: Request, res: Response) {
   return usuario;
 }
 
-function filtroAcessoRelatorios(usuario: any) {
-  return montarFiltroAcessoRelatorios(perfilUsuario(usuario));
-}
-
 function normalizarEmpresasValidacao(data: any) {
   const empresas = Array.isArray(data.empresas) ? data.empresas : data.empresa ? [data.empresa] : [];
   return limparLista(empresas);
+}
+
+function normalizarNotificacoesEmail(mapa: Record<string, string[]> | undefined) {
+  const saida: Record<string, string[]> = {};
+  for (const [tipo, emails] of Object.entries(mapa || {})) {
+    const chave = String(tipo || "").trim();
+    if (!chave) continue;
+    const limpos = [...new Set((emails || []).map(email => String(email).trim().toLowerCase()).filter(Boolean))];
+    if (limpos.length) saida[chave] = limpos;
+  }
+  return saida;
 }
 
 function normalizarEmpresaPayload(data: any, id = uuid()) {
@@ -805,10 +847,11 @@ function normalizarEmpresaPayload(data: any, id = uuid()) {
     nome: data.nome.trim(),
     unidades: limparLista(data.unidades || []),
     areasSetores: limparLista(data.areasSetores || []),
+    notificacoesEmail: normalizarNotificacoesEmail(data.notificacoesEmail),
   };
 }
 
-function normalizarCadastroGlobalPayload(data: any) {
+function normalizarCadastroGlobalPayload(data: any): CadastroGlobalDoc {
   return {
     id: cadastroGlobalId,
     assinaturas: (data.assinaturas || []).map((assinatura: any) => ({
@@ -823,23 +866,13 @@ function normalizarCadastroGlobalPayload(data: any) {
 }
 
 async function obterCadastroGlobal() {
-  const cadastro = await CadastroGlobal.findOne({ id: cadastroGlobalId }).lean();
+  const cadastro = await repo.getById<CadastroGlobalDoc>("cadastro_global", cadastroGlobalId);
   return cadastro || { id: cadastroGlobalId, assinaturas: [] };
-}
-
-function filtroAcessoEmpresas(usuario: any) {
-  const perfil = perfilUsuario(usuario);
-  if (rolesEscrita.has(perfil.role) && !perfil.empresas.length) return {};
-  if (!perfil.empresas.length) return { nome: "__sem_empresa_vinculada__" };
-  return { nome: { $in: perfil.empresas } };
 }
 
 async function buscarRelatorioPublico(req: Request, res: Response) {
   const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
-  const item = await Relatorio.findOne({
-    "compartilhamento.tokenHash": tokenHash(token),
-    "compartilhamento.ativo": true,
-  });
+  const item = await repo.getRelatorioByShareToken(tokenHash(token));
   if (!item) {
     res.status(404).json({ mensagem: "Este compartilhamento não existe ou foi revogado." });
     return null;

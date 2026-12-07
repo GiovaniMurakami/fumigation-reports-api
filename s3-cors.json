@@ -12,7 +12,12 @@
         "https://localhost:3000",
         "http://127.0.0.1:3000",
         "https://127.0.0.1:3000",
-        "https://production.d3ek74z6qxpfzv.amplifyapp.com"
+        "https://production.d3ek74z6qxpfzv.amplifyapp.com",
+        "https://relatoriosbiosafepest.com.br",
+        "https://www.relatoriosbiosafepest.com.br",
+        "https://estoquegalpex.com.br",
+        "https://www.estoquegalpex.com.br",
+        "https://production.d7lqnrmx32cv3.amplifyapp.com"
       ],
       "ExposeHeaders": ["ETag"],
       "MaxAgeSeconds": 3600

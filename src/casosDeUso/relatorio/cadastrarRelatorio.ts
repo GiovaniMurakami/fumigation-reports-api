@@ -2,7 +2,8 @@ import { v4 as uuid } from "uuid";
 import { z } from "zod";
 import { normalizarLote } from "../../helpers/texto";
 import { relatorioSchema } from "../../infra/api/express/schemas";
-import { CadastroGlobal, Relatorio } from "../../infra/mongodb/modelos";
+import { getById, putRelatorio } from "../../infra/dynamodb/repositorio";
+import type { CadastroGlobalDoc, RelatorioDoc } from "../../infra/dynamodb/tipos";
 import { gerarNumeroOs } from "./numeroOs";
 
 const rolesEscrita = new Set(["admin", "funcionario"]);
@@ -33,7 +34,7 @@ export function resolverEmpresaRelatorio(perfil: PerfilCadastro, empresaBody?: s
 
 async function resolverAssinaturas(assinaturaIds: string[]) {
   if (!assinaturaIds.length) return [];
-  const cadastro = await CadastroGlobal.findOne({ id: cadastroGlobalId }).lean() as { assinaturas?: Array<{ id: string }> } | null;
+  const cadastro = await getById<CadastroGlobalDoc>("cadastro_global", cadastroGlobalId);
   const ids = new Set(assinaturaIds);
   return (cadastro?.assinaturas || []).filter((assinatura) => ids.has(assinatura.id));
 }
@@ -67,18 +68,24 @@ export async function cadastrarRelatorio(perfil: PerfilCadastro, data: z.infer<t
     ].map(normalizarLote)),
   ];
 
-  return Relatorio.create({
-    ...data,
+  const agora = new Date().toISOString();
+  const { assinaturaIds: _assinaturaIds, ...dadosRelatorio } = data;
+  const relatorio: RelatorioDoc = {
+    ...dadosRelatorio,
     empresa,
     assinaturas: await resolverAssinaturas(data.assinaturaIds || []),
-    dataTratamento,
-    dataInicio,
-    dataFim,
+    dataTratamento: dataTratamento.toISOString(),
+    dataInicio: dataInicio ? dataInicio.toISOString() : null,
+    dataFim: dataFim ? dataFim.toISOString() : null,
     lotes,
     lotesQuantidades,
     numeroOs,
     formularioTitulo: data.formularioTitulo || "Registro de controle de pragas",
     id: relatorioId,
     usuarioId: perfil.id,
-  });
+    createdAt: agora,
+    updatedAt: agora,
+  };
+
+  return putRelatorio(relatorio);
 }

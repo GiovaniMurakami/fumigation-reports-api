@@ -1,4 +1,4 @@
-import { OsCounter, Relatorio } from "../../infra/mongodb/modelos";
+import { incrementarOsCounter, maiorSequenciaOs } from "../../infra/dynamodb/repositorio";
 
 const chaveDataOs = (date: Date) => {
   const partes = new Intl.DateTimeFormat("pt-BR", {
@@ -15,40 +15,18 @@ const chaveEmpresa = (empresa: string) => empresa.trim().toUpperCase().replace(/
 
 const chaveContador = (empresa: string, dataKey: string) => `${chaveEmpresa(empresa)}:${dataKey}`;
 
-const maiorSequenciaExistente = async (empresa: string, dataKey: string) => {
-  const existentes = await Relatorio.find(
-    { empresa, numeroOs: { $regex: `^OS-${dataKey}/\\d{3}$` } },
-    { numeroOs: 1, _id: 0 },
-  ).lean();
-
-  return existentes.reduce((maior, item: any) => {
-    const seq = Number(String(item.numeroOs || "").split("/")[1]);
-    return Number.isFinite(seq) ? Math.max(maior, seq) : maior;
-  }, 0);
-};
-
 export async function gerarNumeroOs(dataTratamento: Date, empresa: string, relatorioId: string) {
   const dataKey = chaveDataOs(dataTratamento);
   const counterKey = chaveContador(empresa, dataKey);
+  const seqInicial = await maiorSequenciaOs(empresa, dataKey);
 
-  if (!(await OsCounter.exists({ dataKey: counterKey }))) {
-    const seqInicial = await maiorSequenciaExistente(empresa, dataKey);
-    try {
-      await OsCounter.create({ dataKey: counterKey, dataOs: dataKey, empresa, seq: seqInicial, ultimoRelatorioId: relatorioId });
-    } catch {
-      // Outro processo pode ter criado o contador entre a leitura e o insert.
-    }
-  }
+  const contador = await incrementarOsCounter({
+    dataKey: counterKey,
+    dataOs: dataKey,
+    empresa,
+    relatorioId,
+    seqInicial,
+  });
 
-  const contador = await OsCounter.findOneAndUpdate(
-    { dataKey: counterKey },
-    {
-      $inc: { seq: 1 },
-      $set: { ultimoRelatorioId: relatorioId, empresa, dataOs: dataKey },
-      $setOnInsert: { dataKey: counterKey },
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
-  ).lean() as any;
-
-  return `OS-${dataKey}/${String(contador?.seq || 1).padStart(3, "0")}`;
+  return `OS-${dataKey}/${String(contador.seq || 1).padStart(3, "0")}`;
 }

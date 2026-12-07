@@ -144,42 +144,113 @@ function dataMs(value: Date | string | null | undefined) {
   return Number.isNaN(time) ? 0 : time;
 }
 
-/** Estágios Mongo para agrupar por semana (segunda–domingo, America/Sao_Paulo). */
+/** Segunda-feira (início da semana) no calendário de America/Sao_Paulo. */
+export function weekStartFromDate(value: Date | string | null | undefined): Date | null {
+  const ymd = formatarDataSp(value);
+  if (!ymd) return null;
+  const [y, m, d] = ymd.split("-").map(Number);
+  const utcNoon = Date.UTC(y, m - 1, d, 12, 0, 0);
+  const day = new Date(utcNoon).getUTCDay() || 7; // Mon=1 ... Sun=7
+  return new Date(utcNoon - (day - 1) * 86400000);
+}
+
+/** Agrupa relatórios em linhas compatíveis com montarSemanasRelatorios (sem Mongo). */
+export function agregarRelatoriosSemanais(
+  relatorios: Array<{
+    id: string;
+    empresa?: string;
+    cliente?: string;
+    tipoControle?: string;
+    lotes?: string[];
+    numeroOs?: string;
+    produto?: string;
+    quantidade?: string;
+    dataTratamento?: Date | string | null;
+  }>,
+): LinhaAgregadaSemanal[] {
+  type Acc = {
+    weekStart: Date | null;
+    empresa: string;
+    cliente: string;
+    tipoControle: string;
+    total: number;
+    lotes: unknown[];
+    numerosOs: unknown[];
+    produtos: unknown[];
+    quantidades: unknown[];
+    primeiraData: Date | string | null;
+    ultimaData: Date | string | null;
+    ids: string[];
+    itens: Array<{ id: string; numeroOs: string }>;
+  };
+
+  const mapa = new Map<string, Acc>();
+
+  for (const relatorio of relatorios) {
+    const weekStart = weekStartFromDate(relatorio.dataTratamento);
+    const empresa = String(relatorio.empresa || "");
+    const cliente = String(relatorio.cliente || "");
+    const tipoControle = String(relatorio.tipoControle || "");
+    const chave = `${formatarDataSp(weekStart)}|${empresa}|${cliente}|${tipoControle}`;
+    let acc = mapa.get(chave);
+    if (!acc) {
+      acc = {
+        weekStart,
+        empresa,
+        cliente,
+        tipoControle,
+        total: 0,
+        lotes: [],
+        numerosOs: [],
+        produtos: [],
+        quantidades: [],
+        primeiraData: null,
+        ultimaData: null,
+        ids: [],
+        itens: [],
+      };
+      mapa.set(chave, acc);
+    }
+    acc.total += 1;
+    acc.lotes.push(relatorio.lotes || []);
+    if (relatorio.numeroOs) acc.numerosOs.push(relatorio.numeroOs);
+    if (relatorio.produto) acc.produtos.push(relatorio.produto);
+    if (relatorio.quantidade) acc.quantidades.push(relatorio.quantidade);
+    acc.ids.push(relatorio.id);
+    acc.itens.push({ id: relatorio.id, numeroOs: String(relatorio.numeroOs || "") });
+    const data = relatorio.dataTratamento || null;
+    if (!acc.primeiraData || dataMs(data) < dataMs(acc.primeiraData)) acc.primeiraData = data;
+    if (!acc.ultimaData || dataMs(data) > dataMs(acc.ultimaData)) acc.ultimaData = data;
+  }
+
+  return [...mapa.values()]
+    .sort((a, b) => {
+      const byWeek = dataMs(b.weekStart) - dataMs(a.weekStart);
+      if (byWeek) return byWeek;
+      return a.empresa.localeCompare(b.empresa, "pt-BR")
+        || a.cliente.localeCompare(b.cliente, "pt-BR")
+        || a.tipoControle.localeCompare(b.tipoControle, "pt-BR");
+    })
+    .map((row) => ({
+      weekStart: row.weekStart,
+      empresa: row.empresa,
+      cliente: row.cliente,
+      tipoControle: row.tipoControle,
+      total: row.total,
+      lotes: row.lotes,
+      numerosOs: row.numerosOs,
+      produtos: row.produtos,
+      quantidades: row.quantidades,
+      primeiraData: row.primeiraData,
+      ultimaData: row.ultimaData,
+      ids: row.ids,
+      itens: row.itens,
+    }));
+}
+
+/** @deprecated Preferir agregarRelatoriosSemanais — mantido para testes legados. */
 export function estagiosAgregacaoSemanal() {
-  return [
-    {
-      $group: {
-        _id: {
-          weekStart: {
-            $dateTrunc: {
-              date: "$dataTratamento",
-              unit: "week",
-              timezone: TIMEZONE,
-              startOfWeek: "monday",
-            },
-          },
-          empresa: "$empresa",
-          cliente: "$cliente",
-          tipoControle: "$tipoControle",
-        },
-        total: { $sum: 1 },
-        lotes: { $push: "$lotes" },
-        numerosOs: { $addToSet: "$numeroOs" },
-        produtos: { $addToSet: "$produto" },
-        quantidades: { $addToSet: "$quantidade" },
-        primeiraData: { $min: "$dataTratamento" },
-        ultimaData: { $max: "$dataTratamento" },
-        ids: { $push: "$id" },
-        itens: {
-          $push: {
-            id: "$id",
-            numeroOs: "$numeroOs",
-          },
-        },
-      },
-    },
-    { $sort: { "_id.weekStart": -1 as const, "_id.empresa": 1 as const, "_id.cliente": 1 as const, "_id.tipoControle": 1 as const } },
-  ];
+  return [];
 }
 
 /** Monta a árvore Semana → Empresa → Cliente → Tipo a partir das linhas agregadas. */

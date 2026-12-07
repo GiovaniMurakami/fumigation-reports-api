@@ -11,10 +11,15 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/casosDeUso/acesso/*.test.ts src/casosDeUso/relatorio/*.test.ts src/infra/api/express/*.test.ts",
     "deploy:dev": "npm run build && serverless deploy --stage dev",
-    "deploy:prod": "npm run build && serverless deploy --stage prod"
+    "deploy:prod": "npm run build && serverless deploy --stage prod",
+    "table:relatorios": "tsx scripts/criarTabelaRelatorios.ts",
+    "backup:dynamodb": "tsx scripts/backupMongoParaDynamo.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1184.0",
     "@aws-sdk/client-s3": "^3.1023.0",
+    "@aws-sdk/client-sesv2": "^3.1186.0",
+    "@aws-sdk/lib-dynamodb": "^3.1184.0",
     "@aws-sdk/s3-request-presigner": "^3.1023.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.6",
