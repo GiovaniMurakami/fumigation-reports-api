@@ -1,0 +1,74 @@
+name: Deploy production
+
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-api-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Typecheck & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+  deploy:
+    name: Deploy API
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Deploy Serverless
+        # Stack de produção atual: fumigation-reports-api-dev
+        run: npx serverless deploy --stage dev --region us-east-1
+        env:
+          SERVERLESS_ACCESS_KEY: ${{ secrets.SERVERLESS_ACCESS_KEY }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
+          AWS_S3_REGION: ${{ secrets.AWS_S3_REGION }}
+          PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
+          CORS_ORIGIN: ${{ secrets.CORS_ORIGIN }}
+          DYNAMODB_RELATORIOS_TABLE: ${{ secrets.DYNAMODB_RELATORIOS_TABLE }}
+          ESTOQUE_API_URL: ${{ secrets.ESTOQUE_API_URL }}
+          ESTOQUE_SERVICE_KEY: ${{ secrets.ESTOQUE_SERVICE_KEY }}
+          SES_FROM_EMAIL: ${{ secrets.SES_FROM_EMAIL }}
+          SES_REGION: ${{ secrets.SES_REGION }}

@@ -10,8 +10,9 @@
     "start": "node build/local.js",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/casosDeUso/acesso/*.test.ts src/casosDeUso/relatorio/*.test.ts src/infra/api/express/*.test.ts",
+    "ci": "npm run typecheck && npm test",
     "deploy:dev": "npm run build && serverless deploy --stage dev",
-    "deploy:prod": "npm run build && serverless deploy --stage prod",
+    "deploy:production": "npm run build && serverless deploy --stage dev",
     "table:relatorios": "tsx scripts/criarTabelaRelatorios.ts",
     "backup:dynamodb": "tsx scripts/backupMongoParaDynamo.ts"
   },
