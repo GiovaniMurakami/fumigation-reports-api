@@ -1,7 +1,7 @@
 const esbuild = require("esbuild");
 
 esbuild.build({
-  entryPoints: ["src/handler.ts", "src/local.ts"],
+  entryPoints: ["src/handler.ts", "src/local.ts", "src/purgeRelatorios.ts"],
   bundle: true,
   platform: "node",
   target: "node22",

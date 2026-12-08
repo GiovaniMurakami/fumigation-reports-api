@@ -22,6 +22,8 @@ export type UsuarioDoc = {
   validadoEm?: string | Date | null;
   refreshTokenHash?: string;
   refreshTokenExpiraEm?: string | Date | null;
+  resetSenhaHash?: string;
+  resetSenhaExpiraEm?: string | Date | null;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -106,6 +108,9 @@ export type RelatorioDoc = {
     ativo?: boolean;
     criadoEm?: string | Date | null;
   };
+  /** Soft-delete: marcado agora; purge definitivo após excluirApos. */
+  excluidoEm?: string | Date | null;
+  excluirApos?: string | Date | null;
   createdAt?: string;
   updatedAt?: string;
 };

@@ -57,6 +57,15 @@ functions:
           path: /
           method: ANY
 
+  purgeRelatorios:
+    handler: build/purgeRelatorios.handler
+    timeout: 60
+    description: Remove relatórios em standby após 7 dias
+    events:
+      - schedule:
+          rate: rate(1 day)
+          enabled: true
+
 package:
   patterns:
     - "!**"

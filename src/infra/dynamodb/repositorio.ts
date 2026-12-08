@@ -190,6 +190,16 @@ export async function clearRefreshByHash(hash: string): Promise<void> {
   });
 }
 
+export async function getUsuarioByResetHash(hash: string): Promise<UsuarioDoc | null> {
+  const usuarios = await listByTipo<UsuarioDoc>("usuario");
+  const agora = Date.now();
+  return usuarios.find((usuario) => {
+    if (usuario.resetSenhaHash !== hash) return false;
+    if (!usuario.resetSenhaExpiraEm) return false;
+    return new Date(usuario.resetSenhaExpiraEm).getTime() > agora;
+  }) || null;
+}
+
 export async function listRelatorios(): Promise<RelatorioDoc[]> {
   return listByTipo<RelatorioDoc>("relatorio");
 }
@@ -197,7 +207,8 @@ export async function listRelatorios(): Promise<RelatorioDoc[]> {
 export async function getRelatorioByShareToken(hash: string): Promise<RelatorioDoc | null> {
   const relatorios = await listRelatorios();
   return relatorios.find((item) =>
-    item.compartilhamento?.ativo
+    !item.excluidoEm
+    && item.compartilhamento?.ativo
     && item.compartilhamento?.tokenHash === hash,
   ) || null;
 }

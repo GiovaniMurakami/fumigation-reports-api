@@ -31,6 +31,16 @@ import {
   montarSemanasRelatorios,
 } from "../../../casosDeUso/relatorio/semanaisRelatorios";
 import { comFotosAssinadas } from "../../../casosDeUso/relatorio/serializarRelatorio";
+import {
+  filtrarRelatoriosAtivos,
+  marcarExclusaoStandby,
+  relatorioExcluido,
+} from "../../../casosDeUso/relatorio/exclusaoRelatorio";
+import {
+  gerarTokenResetSenha,
+  montarEmailRedefinirSenha,
+  urlRedefinirSenha,
+} from "../../../casosDeUso/acesso/redefinirSenha";
 import { obterJwtSecret } from "../../../helpers/env";
 import { normalizarLote } from "../../../helpers/texto";
 import { tokenHash } from "../../../helpers/token";
@@ -50,8 +60,9 @@ import {
   ehCarregamento,
   estornarEstoqueCarregamento,
 } from "../../services/estoqueServico";
+import { enviarEmail } from "../../services/sesServico";
 import { autenticarJwt } from "./middlewares/autenticarJwt";
-import { atualizarRelatorioSchema, cadastroGlobalSchema, cadastroSchema, clientesSchema, empresaSchema, funcionariosSchema, loginSchema, refreshTokenSchema, relatorioSchema, uploadFotoSchema, validarUsuarioSchema } from "./schemas";
+import { atualizarRelatorioSchema, cadastroGlobalSchema, cadastroSchema, clientesSchema, empresaSchema, esqueciSenhaSchema, funcionariosSchema, loginSchema, redefinirSenhaSchema, refreshTokenSchema, relatorioSchema, uploadFotoSchema, validarUsuarioSchema } from "./schemas";
 
 const rolesEscrita = new Set(["admin", "funcionario"]);
 
@@ -221,6 +232,65 @@ export function criarRotas(app: Express) {
       await repo.clearRefreshByHash(tokenHash(parsed.data.refreshToken));
     }
     res.status(204).send();
+  });
+
+  app.post("/auth/esqueci-senha", async (req, res) => {
+    const parsed = esqueciSenhaSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ mensagem: "Informe um e-mail válido." });
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const usuario = await repo.getUsuarioByEmail(email);
+    // Resposta genérica para não revelar se o e-mail existe.
+    const mensagem = "Se o e-mail estiver cadastrado, enviaremos um link para redefinir a senha.";
+
+    if (usuario && perfilUsuario(usuario).status === "ativo") {
+      const reset = gerarTokenResetSenha();
+      await repo.putUsuario({
+        ...usuario,
+        resetSenhaHash: reset.hash,
+        resetSenhaExpiraEm: reset.expiraEm,
+      });
+      const link = urlRedefinirSenha(reset.token);
+      const conteudo = montarEmailRedefinirSenha(usuario.nome || "", link);
+      try {
+        await enviarEmail({
+          para: [usuario.email],
+          assunto: conteudo.assunto,
+          html: conteudo.html,
+          texto: conteudo.texto,
+        });
+      } catch (err) {
+        console.error("Falha ao enviar e-mail de redefinição:", err);
+        return res.status(502).json({ mensagem: "Não foi possível enviar o e-mail agora. Tente novamente." });
+      }
+    }
+
+    res.json({ mensagem });
+  });
+
+  app.post("/auth/redefinir-senha", async (req, res) => {
+    const parsed = redefinirSenhaSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ mensagem: "Token e nova senha (mín. 8 caracteres) são obrigatórios." });
+    }
+
+    const usuario = await repo.getUsuarioByResetHash(tokenHash(parsed.data.token));
+    if (!usuario) {
+      return res.status(400).json({ mensagem: "Link inválido ou expirado. Solicite uma nova redefinição." });
+    }
+
+    await repo.putUsuario({
+      ...usuario,
+      senhaHash: await bcrypt.hash(parsed.data.senha, 12),
+      resetSenhaHash: "",
+      resetSenhaExpiraEm: null,
+      refreshTokenHash: "",
+      refreshTokenExpiraEm: null,
+    });
+
+    res.json({ mensagem: "Senha atualizada. Você já pode entrar." });
   });
 
   app.get("/usuarios", autenticarJwt, async (req, res) => {
@@ -567,7 +637,7 @@ export function criarRotas(app: Express) {
     const visiveis: RelatorioDoc[] = [];
     for (const relatorioId of relatorioIds) {
       const item = await repo.getById<RelatorioDoc>("relatorio", relatorioId);
-      if (!item || !relatorioVisivelPara(perfil, item)) continue;
+      if (!item || relatorioExcluido(item) || !relatorioVisivelPara(perfil, item)) continue;
       if (normalizarTipoControlePasta(item.tipoControle) !== tipoControle) continue;
       visiveis.push(item);
     }
@@ -657,7 +727,7 @@ export function criarRotas(app: Express) {
     if (!admin) return;
 
     const item = await repo.getById<RelatorioDoc>("relatorio", String(req.params.id));
-    if (!item || !relatorioVisivelPara(perfilUsuario(admin), item)) {
+    if (!item || relatorioExcluido(item) || !relatorioVisivelPara(perfilUsuario(admin), item)) {
       return res.status(404).json({ mensagem: "Relatório não encontrado." });
     }
 
@@ -755,7 +825,7 @@ export function criarRotas(app: Express) {
     if (!admin) return;
 
     const item = await repo.getById<RelatorioDoc>("relatorio", String(req.params.id));
-    if (!item || !relatorioVisivelPara(perfilUsuario(admin), item)) {
+    if (!item || relatorioExcluido(item) || !relatorioVisivelPara(perfilUsuario(admin), item)) {
       return res.status(404).json({ mensagem: "Relatório não encontrado." });
     }
 
@@ -773,8 +843,14 @@ export function criarRotas(app: Express) {
       }
     }
 
-    await repo.deleteById("relatorio", item.id);
-    res.status(204).send();
+    const standby = marcarExclusaoStandby(item);
+    await repo.putRelatorio(standby);
+    res.json({
+      mensagem: "Relatório movido para exclusão. Será removido definitivamente em 7 dias.",
+      id: standby.id,
+      excluidoEm: standby.excluidoEm,
+      excluirApos: standby.excluirApos,
+    });
   });
 
   app.post("/relatorios/:id/compartilhar", autenticarJwt, async (req, res) => {
@@ -829,7 +905,7 @@ export function criarRotas(app: Express) {
     const itens = [];
     for (const id of pacote.relatorioIds || []) {
       const relatorio = await repo.getById<RelatorioDoc>("relatorio", id);
-      if (!relatorio) continue;
+      if (!relatorio || relatorioExcluido(relatorio)) continue;
       const { token: shareToken, compartilhamento, criado } = obterOuCriarCompartilhamento(relatorio);
       if (criado) {
         await repo.putRelatorio({ ...relatorio, compartilhamento });
@@ -874,7 +950,7 @@ async function carregarRelatoriosFiltrados(usuario: UsuarioDoc, req: Request) {
     : undefined;
 
   const perfil = perfilUsuario(usuario);
-  const todos = await repo.listRelatorios();
+  const todos = filtrarRelatoriosAtivos(await repo.listRelatorios());
   return todos.filter((item) =>
     relatorioVisivelPara(perfil, item)
     && relatorioBateFiltros(item, { lote, dataOs, tiposControle }),
@@ -886,7 +962,7 @@ async function buscarRelatorioUsuario(req: Request, res: Response) {
   if (!usuario) return null;
 
   const item = await repo.getById<RelatorioDoc>("relatorio", String(req.params.id));
-  if (!item || !relatorioVisivelPara(perfilUsuario(usuario), item)) {
+  if (!item || relatorioExcluido(item) || !relatorioVisivelPara(perfilUsuario(usuario), item)) {
     res.status(404).json({ mensagem: "Relatório não encontrado." });
     return null;
   }

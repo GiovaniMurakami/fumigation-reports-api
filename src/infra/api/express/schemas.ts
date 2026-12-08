@@ -11,6 +11,15 @@ export const loginSchema = z.object({
   senha: z.string().min(1),
 });
 
+export const esqueciSenhaSchema = z.object({
+  email: z.email(),
+});
+
+export const redefinirSenhaSchema = z.object({
+  token: z.string().min(20).max(500),
+  senha: z.string().min(8).max(72),
+});
+
 export const refreshTokenSchema = z.object({
   refreshToken: z.string().min(32).max(500),
 });
