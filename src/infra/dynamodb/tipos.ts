@@ -5,7 +5,8 @@ export type EntityTipo =
   | "funcionario"
   | "cadastro_global"
   | "os_counter"
-  | "relatorio";
+  | "relatorio"
+  | "pacote_compartilhamento";
 
 export type UsuarioDoc = {
   id: string;
@@ -100,10 +101,27 @@ export type RelatorioDoc = {
   dados?: Record<string, unknown>;
   fotos?: Array<{ url: string; chave: string; nome: string; contentType: string }>;
   compartilhamento?: {
+    token?: string | null;
     tokenHash?: string | null;
     ativo?: boolean;
     criadoEm?: string | Date | null;
   };
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type PacoteCompartilhamentoDoc = {
+  id: string;
+  weekKey: string;
+  inicio: string;
+  fim: string;
+  tipoControle: string;
+  relatorioIds: string[];
+  token: string;
+  tokenHash: string;
+  ativo: boolean;
+  criadoEm?: string;
+  criadoPor?: string;
   createdAt?: string;
   updatedAt?: string;
 };

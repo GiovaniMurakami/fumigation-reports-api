@@ -2,7 +2,7 @@ import type { EmpresaDoc, RelatorioDoc } from "../../infra/dynamodb/tipos";
 import { putRelatorio } from "../../infra/dynamodb/repositorio";
 import { enviarEmail } from "../../infra/services/sesServico";
 import {
-  gerarTokenCompartilhamento,
+  obterOuCriarCompartilhamento,
   urlPublicaCompartilhamento,
 } from "./compartilharRelatorio";
 import { normalizarTipoControlePasta } from "./pastasRelatorios";
@@ -141,8 +141,8 @@ export async function notificarCriacaoRelatorio(
   const para = destinatariosPorTipo(empresa?.notificacoesEmail, relatorio.tipoControle);
   if (!para.length) return { enviado: false as const, motivo: "sem destinatários" };
 
-  const { token, compartilhamento } = gerarTokenCompartilhamento();
-  await putRelatorio({ ...relatorio, compartilhamento });
+  const { token, compartilhamento, criado } = obterOuCriarCompartilhamento(relatorio);
+  if (criado) await putRelatorio({ ...relatorio, compartilhamento });
   const link = urlPublicaCompartilhamento(token);
   const conteudo = montarConteudoEmailRelatorio(relatorio, link);
   return enviarEmail({ para, ...conteudo });

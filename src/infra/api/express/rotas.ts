@@ -18,10 +18,14 @@ import {
 } from "../../../casosDeUso/relatorio/filtrarRelatorios";
 import {
   gerarTokenCompartilhamento,
+  idPacoteSemanal,
+  obterOuCriarCompartilhamento,
+  revogarCompartilhamento,
   urlPublicaCompartilhamento,
+  urlPublicaPacote,
 } from "../../../casosDeUso/relatorio/compartilharRelatorio";
 import { notificarCriacaoRelatorio } from "../../../casosDeUso/relatorio/notificarRelatorio";
-import { mesclarPastasAgregadas } from "../../../casosDeUso/relatorio/pastasRelatorios";
+import { mesclarPastasAgregadas, normalizarTipoControlePasta } from "../../../casosDeUso/relatorio/pastasRelatorios";
 import {
   agregarRelatoriosSemanais,
   montarSemanasRelatorios,
@@ -36,6 +40,7 @@ import type {
   ClienteDoc,
   EmpresaDoc,
   FuncionarioDoc,
+  PacoteCompartilhamentoDoc,
   RelatorioDoc,
   UsuarioDoc,
 } from "../../dynamodb/tipos";
@@ -499,7 +504,7 @@ export function criarRotas(app: Express) {
     const itens = ordenados.slice(inicio, inicio + paginacao.limite);
 
     res.json({
-      itens: await Promise.all(itens.map(comFotosAssinadas)),
+      itens: await Promise.all(itens.map((item) => comFotosAssinadas(item))),
       paginacao: {
         pagina: paginacao.pagina,
         limite: paginacao.limite,
@@ -539,10 +544,112 @@ export function criarRotas(app: Express) {
     res.json({ semanas });
   });
 
+  app.post("/relatorios/semanais/compartilhar", autenticarJwt, async (req, res) => {
+    const usuario = await exigirEscrita(req, res);
+    if (!usuario) return;
+
+    const weekKey = String(req.body?.weekKey || "").trim();
+    const inicio = String(req.body?.inicio || "").trim();
+    const fim = String(req.body?.fim || "").trim();
+    const tipoControle = normalizarTipoControlePasta(String(req.body?.tipoControle || ""));
+    const idsBrutos = Array.isArray(req.body?.relatorioIds) ? req.body.relatorioIds : [];
+    const relatorioIds: string[] = [...new Set(
+      (idsBrutos as unknown[])
+        .map((id) => String(id || "").trim())
+        .filter((id) => id.length > 0),
+    )];
+
+    if (!weekKey || !tipoControle || !relatorioIds.length) {
+      return res.status(400).json({ mensagem: "Informe a semana, o tipo e os relatórios do pacote." });
+    }
+
+    const perfil = perfilUsuario(usuario);
+    const visiveis: RelatorioDoc[] = [];
+    for (const relatorioId of relatorioIds) {
+      const item = await repo.getById<RelatorioDoc>("relatorio", relatorioId);
+      if (!item || !relatorioVisivelPara(perfil, item)) continue;
+      if (normalizarTipoControlePasta(item.tipoControle) !== tipoControle) continue;
+      visiveis.push(item);
+    }
+    if (!visiveis.length) {
+      return res.status(404).json({ mensagem: "Nenhum relatório válido para montar o pacote." });
+    }
+
+    const idsFinais: string[] = [];
+    for (const item of visiveis) {
+      const { compartilhamento, criado } = obterOuCriarCompartilhamento(item);
+      if (criado) {
+        await repo.putRelatorio({ ...item, compartilhamento });
+      }
+      idsFinais.push(item.id);
+    }
+
+    const pacoteId = idPacoteSemanal(weekKey, tipoControle);
+    const existente = await repo.getById<PacoteCompartilhamentoDoc>("pacote_compartilhamento", pacoteId);
+    let token = existente?.ativo && existente.token ? existente.token : "";
+    let tokenHashValue = existente?.ativo && existente.tokenHash ? existente.tokenHash : "";
+    if (!token || !tokenHashValue) {
+      const gerado = gerarTokenCompartilhamento();
+      token = gerado.token;
+      tokenHashValue = gerado.compartilhamento.tokenHash || tokenHash(token);
+    }
+
+    const pacote: PacoteCompartilhamentoDoc = {
+      id: pacoteId,
+      weekKey,
+      inicio: inicio || existente?.inicio || "",
+      fim: fim || existente?.fim || "",
+      tipoControle,
+      relatorioIds: idsFinais,
+      token,
+      tokenHash: tokenHashValue,
+      ativo: true,
+      criadoEm: existente?.criadoEm || new Date().toISOString(),
+      criadoPor: perfil.id,
+      createdAt: existente?.createdAt,
+    };
+    await repo.putPacoteCompartilhamento(pacote);
+
+    const url = urlPublicaPacote(token) || `http://localhost:5173/pacote/${token}`;
+    res.json({
+      url,
+      weekKey,
+      inicio: pacote.inicio,
+      fim: pacote.fim,
+      tipoControle,
+      total: idsFinais.length,
+    });
+  });
+
+  app.delete("/relatorios/semanais/compartilhar", autenticarJwt, async (req, res) => {
+    const usuario = await exigirEscrita(req, res);
+    if (!usuario) return;
+
+    const weekKey = String(req.body?.weekKey || req.query.weekKey || "").trim();
+    const tipoControle = normalizarTipoControlePasta(
+      String(req.body?.tipoControle || req.query.tipoControle || ""),
+    );
+    if (!weekKey || !tipoControle) {
+      return res.status(400).json({ mensagem: "Informe a semana e o tipo do pacote." });
+    }
+
+    const pacoteId = idPacoteSemanal(weekKey, tipoControle);
+    const existente = await repo.getById<PacoteCompartilhamentoDoc>("pacote_compartilhamento", pacoteId);
+    if (!existente) {
+      return res.status(404).json({ mensagem: "Pacote não encontrado." });
+    }
+
+    await repo.putPacoteCompartilhamento({
+      ...existente,
+      ativo: false,
+    });
+    res.status(204).send();
+  });
+
   app.get("/relatorios/:id", autenticarJwt, async (req, res) => {
     const item = await buscarRelatorioUsuario(req, res);
     if (!item) return;
-    res.json(await comFotosAssinadas(item));
+    res.json(await comFotosAssinadas(item, { incluirLinkCompartilhamento: true }));
   });
 
   app.patch("/relatorios/:id", autenticarJwt, async (req, res) => {
@@ -677,15 +784,17 @@ export function criarRotas(app: Express) {
     const item = await buscarRelatorioUsuario(req, res);
     if (!item) return;
 
-    const { token, compartilhamento } = gerarTokenCompartilhamento();
-    await repo.putRelatorio({
-      ...item,
-      compartilhamento,
-    });
+    const { token, compartilhamento, criado } = obterOuCriarCompartilhamento(item);
+    if (criado) {
+      await repo.putRelatorio({
+        ...item,
+        compartilhamento,
+      });
+    }
 
     const url = urlPublicaCompartilhamento(token)
       || `http://localhost:5173/compartilhado/${token}`;
-    res.json({ url });
+    res.json({ url, reutilizado: !criado });
   });
 
   app.delete("/relatorios/:id/compartilhar", autenticarJwt, async (req, res) => {
@@ -699,11 +808,7 @@ export function criarRotas(app: Express) {
 
     await repo.putRelatorio({
       ...item,
-      compartilhamento: {
-        ...(item.compartilhamento || {}),
-        ativo: false,
-        tokenHash: null,
-      },
+      compartilhamento: revogarCompartilhamento(item),
     });
     res.status(204).send();
   });
@@ -712,6 +817,49 @@ export function criarRotas(app: Express) {
     const item = await buscarRelatorioPublico(req, res);
     if (!item) return;
     res.json(await comFotosAssinadas(item));
+  });
+
+  app.get("/publico/pacotes/:token", async (req, res) => {
+    const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
+    const pacote = await repo.getPacoteByShareToken(tokenHash(String(token || "")));
+    if (!pacote?.ativo) {
+      return res.status(404).json({ mensagem: "Este pacote não existe ou foi revogado." });
+    }
+
+    const itens = [];
+    for (const id of pacote.relatorioIds || []) {
+      const relatorio = await repo.getById<RelatorioDoc>("relatorio", id);
+      if (!relatorio) continue;
+      const { token: shareToken, compartilhamento, criado } = obterOuCriarCompartilhamento(relatorio);
+      if (criado) {
+        await repo.putRelatorio({ ...relatorio, compartilhamento });
+      }
+      const capaChave = relatorio.fotos?.[0]?.chave;
+      const capaUrl = capaChave
+        ? (await assinarUrlObjeto(capaChave)) || relatorio.fotos?.[0]?.url || ""
+        : relatorio.fotos?.[0]?.url || "";
+      itens.push({
+        id: relatorio.id,
+        numeroOs: relatorio.numeroOs || "",
+        empresa: relatorio.empresa || "",
+        cliente: relatorio.cliente || "",
+        unidadeCliente: relatorio.unidadeCliente || "",
+        dataTratamento: relatorio.dataTratamento || null,
+        tipoControle: normalizarTipoControlePasta(relatorio.tipoControle),
+        capa: capaUrl,
+        url: urlPublicaCompartilhamento(shareToken)
+          || `http://localhost:5173/compartilhado/${shareToken}`,
+      });
+    }
+
+    res.json({
+      weekKey: pacote.weekKey,
+      inicio: pacote.inicio,
+      fim: pacote.fim,
+      tipoControle: pacote.tipoControle,
+      total: itens.length,
+      itens,
+    });
   });
 }
 

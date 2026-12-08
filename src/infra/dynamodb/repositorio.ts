@@ -13,6 +13,7 @@ import type {
   EntityTipo,
   FuncionarioDoc,
   OsCounterDoc,
+  PacoteCompartilhamentoDoc,
   RelatorioDoc,
   UsuarioDoc,
 } from "./tipos";
@@ -49,6 +50,7 @@ function buildIndexes(tipo: EntityTipo, doc: Record<string, unknown>, id: string
     cadastro_global: "fumigacao_cadastros_globais",
     os_counter: "fumigacao_os_counters",
     relatorio: "fumigacao_relatorios",
+    pacote_compartilhamento: "fumigacao_pacotes_compartilhamento",
   };
 
   const base: DynItem = {
@@ -198,6 +200,15 @@ export async function getRelatorioByShareToken(hash: string): Promise<RelatorioD
     item.compartilhamento?.ativo
     && item.compartilhamento?.tokenHash === hash,
   ) || null;
+}
+
+export async function getPacoteByShareToken(hash: string): Promise<PacoteCompartilhamentoDoc | null> {
+  const pacotes = await listByTipo<PacoteCompartilhamentoDoc>("pacote_compartilhamento");
+  return pacotes.find((item) => item.ativo && item.tokenHash === hash) || null;
+}
+
+export async function putPacoteCompartilhamento(doc: PacoteCompartilhamentoDoc) {
+  return putDoc("pacote_compartilhamento", doc);
 }
 
 export async function putUsuario(doc: UsuarioDoc) {
