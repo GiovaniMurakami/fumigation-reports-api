@@ -32,6 +32,7 @@ import {
   agregarRelatoriosSemanais,
   montarSemanasRelatorios,
 } from "../../../casosDeUso/relatorio/semanaisRelatorios";
+import { montarDiasRelatorios } from "../../../casosDeUso/relatorio/diariosRelatorios";
 import { comFotosAssinadas } from "../../../casosDeUso/relatorio/serializarRelatorio";
 import {
   filtrarRelatoriosAtivos,
@@ -614,6 +615,19 @@ export function criarRotas(app: Express) {
     const filtrados = await carregarRelatoriosFiltrados(usuario, req);
     const semanas = montarSemanasRelatorios(agregarRelatoriosSemanais(filtrados));
     res.json({ semanas });
+  });
+
+  app.get("/relatorios/diarios", autenticarJwt, async (req, res) => {
+    const usuario = await exigirUsuarioAtivo(req, res);
+    if (!usuario) return;
+
+    const tipoInformado = typeof req.query.tipoControle === "string" ? req.query.tipoControle.trim() : "";
+    const tipoControle = tipoInformado || "Carregamento";
+    req.query.tipoControle = tipoControle;
+    const filtrados = await carregarRelatoriosFiltrados(usuario, req);
+    const dias = montarDiasRelatorios(filtrados);
+    const total = dias.reduce((sum, dia) => sum + dia.total, 0);
+    res.json({ dias, total, tipoControle });
   });
 
   app.post("/relatorios/semanais/compartilhar", autenticarJwt, async (req, res) => {
