@@ -53,13 +53,39 @@ export function revogarCompartilhamento(item: RelatorioDoc) {
   } satisfies NonNullable<RelatorioDoc["compartilhamento"]>;
 }
 
-export function idPacoteSemanal(weekKey: string, tipoControle: string) {
-  const tipo = normalizarTipoControlePasta(tipoControle)
+function slugPacote(valor: string, fallback = "item") {
+  return String(valor || "")
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || "tipo";
+    .replace(/^-|-$/g, "") || fallback;
+}
+
+export function idPacoteSemanal(weekKey: string, tipoControle: string) {
+  const tipo = slugPacote(normalizarTipoControlePasta(tipoControle), "tipo");
   const semana = String(weekKey || "sem-data").trim() || "sem-data";
   return `pacote:${semana}:${tipo}`;
+}
+
+/** ID estável para pacote por semana/dia + tipo e/ou cliente. */
+export function idPacoteCompartilhamento(
+  weekKey: string,
+  opts: { tipoControle?: string; cliente?: string } = {},
+) {
+  const semana = String(weekKey || "sem-data").trim() || "sem-data";
+  const tipo = String(opts.tipoControle || "").trim();
+  const cliente = String(opts.cliente || "").trim();
+  if (tipo && cliente) {
+    return `pacote:${semana}:${slugPacote(normalizarTipoControlePasta(tipo), "tipo")}:cliente:${slugPacote(cliente, "cliente")}`;
+  }
+  if (cliente) {
+    return `pacote:${semana}:cliente:${slugPacote(cliente, "cliente")}`;
+  }
+  return idPacoteSemanal(semana, tipo || "tipo");
+}
+
+export function rotuloClienteRelatorio(relatorio: { cliente?: unknown }) {
+  const nome = String(relatorio.cliente || "").trim();
+  return nome || "Sem cliente";
 }

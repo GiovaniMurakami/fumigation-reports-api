@@ -121,6 +121,8 @@ export type PacoteCompartilhamentoDoc = {
   inicio: string;
   fim: string;
   tipoControle: string;
+  /** Quando o pacote é agrupado por cliente (aba por dia / filtros). */
+  cliente?: string;
   relatorioIds: string[];
   token: string;
   tokenHash: string;

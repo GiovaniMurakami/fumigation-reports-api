@@ -18,9 +18,11 @@ import {
 } from "../../../casosDeUso/relatorio/filtrarRelatorios";
 import {
   gerarTokenCompartilhamento,
+  idPacoteCompartilhamento,
   idPacoteSemanal,
   obterOuCriarCompartilhamento,
   revogarCompartilhamento,
+  rotuloClienteRelatorio,
   urlPublicaCompartilhamento,
   urlPublicaPacote,
 } from "../../../casosDeUso/relatorio/compartilharRelatorio";
@@ -621,7 +623,9 @@ export function criarRotas(app: Express) {
     const weekKey = String(req.body?.weekKey || "").trim();
     const inicio = String(req.body?.inicio || "").trim();
     const fim = String(req.body?.fim || "").trim();
-    const tipoControle = normalizarTipoControlePasta(String(req.body?.tipoControle || ""));
+    const tipoControleRaw = String(req.body?.tipoControle || "").trim();
+    const tipoControle = tipoControleRaw ? normalizarTipoControlePasta(tipoControleRaw) : "";
+    const cliente = String(req.body?.cliente || "").trim();
     const idsBrutos = Array.isArray(req.body?.relatorioIds) ? req.body.relatorioIds : [];
     const relatorioIds: string[] = [...new Set(
       (idsBrutos as unknown[])
@@ -629,8 +633,10 @@ export function criarRotas(app: Express) {
         .filter((id) => id.length > 0),
     )];
 
-    if (!weekKey || !tipoControle || !relatorioIds.length) {
-      return res.status(400).json({ mensagem: "Informe a semana, o tipo e os relatórios do pacote." });
+    if (!weekKey || (!tipoControle && !cliente) || !relatorioIds.length) {
+      return res.status(400).json({
+        mensagem: "Informe a semana/dia, o tipo ou o cliente, e os relatórios do pacote.",
+      });
     }
 
     const perfil = perfilUsuario(usuario);
@@ -638,7 +644,8 @@ export function criarRotas(app: Express) {
     for (const relatorioId of relatorioIds) {
       const item = await repo.getById<RelatorioDoc>("relatorio", relatorioId);
       if (!item || relatorioExcluido(item) || !relatorioVisivelPara(perfil, item)) continue;
-      if (normalizarTipoControlePasta(item.tipoControle) !== tipoControle) continue;
+      if (tipoControle && normalizarTipoControlePasta(item.tipoControle) !== tipoControle) continue;
+      if (cliente && rotuloClienteRelatorio(item) !== cliente) continue;
       visiveis.push(item);
     }
     if (!visiveis.length) {
@@ -654,7 +661,7 @@ export function criarRotas(app: Express) {
       idsFinais.push(item.id);
     }
 
-    const pacoteId = idPacoteSemanal(weekKey, tipoControle);
+    const pacoteId = idPacoteCompartilhamento(weekKey, { tipoControle, cliente });
     const existente = await repo.getById<PacoteCompartilhamentoDoc>("pacote_compartilhamento", pacoteId);
     let token = existente?.ativo && existente.token ? existente.token : "";
     let tokenHashValue = existente?.ativo && existente.tokenHash ? existente.tokenHash : "";
@@ -669,7 +676,8 @@ export function criarRotas(app: Express) {
       weekKey,
       inicio: inicio || existente?.inicio || "",
       fim: fim || existente?.fim || "",
-      tipoControle,
+      tipoControle: tipoControle || existente?.tipoControle || "",
+      cliente: cliente || existente?.cliente || "",
       relatorioIds: idsFinais,
       token,
       tokenHash: tokenHashValue,
@@ -686,7 +694,8 @@ export function criarRotas(app: Express) {
       weekKey,
       inicio: pacote.inicio,
       fim: pacote.fim,
-      tipoControle,
+      tipoControle: pacote.tipoControle,
+      cliente: pacote.cliente || "",
       total: idsFinais.length,
     });
   });
@@ -696,15 +705,18 @@ export function criarRotas(app: Express) {
     if (!usuario) return;
 
     const weekKey = String(req.body?.weekKey || req.query.weekKey || "").trim();
-    const tipoControle = normalizarTipoControlePasta(
-      String(req.body?.tipoControle || req.query.tipoControle || ""),
-    );
-    if (!weekKey || !tipoControle) {
-      return res.status(400).json({ mensagem: "Informe a semana e o tipo do pacote." });
+    const tipoControleRaw = String(req.body?.tipoControle || req.query.tipoControle || "").trim();
+    const tipoControle = tipoControleRaw ? normalizarTipoControlePasta(tipoControleRaw) : "";
+    const cliente = String(req.body?.cliente || req.query.cliente || "").trim();
+    if (!weekKey || (!tipoControle && !cliente)) {
+      return res.status(400).json({ mensagem: "Informe a semana/dia e o tipo ou o cliente do pacote." });
     }
 
-    const pacoteId = idPacoteSemanal(weekKey, tipoControle);
-    const existente = await repo.getById<PacoteCompartilhamentoDoc>("pacote_compartilhamento", pacoteId);
+    const pacoteId = idPacoteCompartilhamento(weekKey, { tipoControle, cliente });
+    const existente = await repo.getById<PacoteCompartilhamentoDoc>("pacote_compartilhamento", pacoteId)
+      || (tipoControle && !cliente
+        ? await repo.getById<PacoteCompartilhamentoDoc>("pacote_compartilhamento", idPacoteSemanal(weekKey, tipoControle))
+        : null);
     if (!existente) {
       return res.status(404).json({ mensagem: "Pacote não encontrado." });
     }
@@ -928,11 +940,15 @@ export function criarRotas(app: Express) {
       });
     }
 
+    const titulo = pacote.tipoControle
+      || (pacote.cliente ? `Cliente: ${pacote.cliente}` : "Pacote de relatórios");
     res.json({
       weekKey: pacote.weekKey,
       inicio: pacote.inicio,
       fim: pacote.fim,
-      tipoControle: pacote.tipoControle,
+      tipoControle: pacote.tipoControle || titulo,
+      cliente: pacote.cliente || "",
+      titulo,
       total: itens.length,
       itens,
     });
