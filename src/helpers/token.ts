@@ -1,3 +1,5 @@
 import crypto from "node:crypto";
 
-export const tokenHash = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
+/** Hash de tokens persistidos (refresh, share, reset). SHA3-256 é PQ-ready. */
+export const tokenHash = (token: string) =>
+  crypto.createHash("sha3-256").update(token).digest("hex");

@@ -44,7 +44,7 @@ import {
   montarEmailRedefinirSenha,
   urlRedefinirSenha,
 } from "../../../casosDeUso/acesso/redefinirSenha";
-import { obterJwtSecret } from "../../../helpers/env";
+import { obterJwtAlgorithm, obterJwtSecret } from "../../../helpers/env";
 import { normalizarLote } from "../../../helpers/texto";
 import { tokenHash } from "../../../helpers/token";
 import * as repo from "../../dynamodb/repositorio";
@@ -1019,7 +1019,7 @@ async function gerarTokensSessao(usuario: UsuarioDoc) {
   const token = jwt.sign(
     { id: perfil.id, email: perfil.email, nome: perfil.nome, role: perfil.role },
     obterJwtSecret(),
-    { expiresIn: accessTokenDuracao },
+    { algorithm: obterJwtAlgorithm(), expiresIn: accessTokenDuracao },
   );
   const refreshToken = crypto.randomBytes(48).toString("base64url");
   const refreshTokenExpiraEm = new Date(Date.now() + refreshTokenDias * 24 * 60 * 60 * 1000);

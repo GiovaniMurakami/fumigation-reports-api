@@ -9,7 +9,13 @@ npm install
 npm run dev
 ```
 
-No deploy, configure `MONGODB_URI`, `JWT_SECRET`, `AWS_S3_BUCKET`, `CORS_ORIGIN` e `PUBLIC_APP_URL` no ambiente e execute `npm run deploy:dev` ou `npm run deploy:prod`.
+No deploy, configure `JWT_SECRET` (≥ 32 bytes), `AWS_S3_BUCKET`, `CORS_ORIGIN` e `PUBLIC_APP_URL` no ambiente e execute `npm run deploy:dev` ou `npm run deploy:prod`.
+
+### Criptografia (PQ-ready)
+
+- Access JWT: HMAC **HS384** com `JWT_SECRET` ≥ 256 bits (resistência a Grover).
+- Refresh / share / reset: tokens aleatórios + hash **SHA3-256** (troca de algoritmo invalida hashes antigos — usuários precisam logar de novo / regenerar links).
+- TLS na borda (API Gateway / Amplify): PQ-TLS (ML-KEM) depende da AWS; assinatura JWT com ML-DSA fica para uma fase futura.
 
 O bucket pode permanecer privado: a API gera URLs pré-assinadas de leitura para exibir as evidências. A identidade AWS da API precisa de `s3:PutObject` e `s3:GetObject` no prefixo `fumigacao/*`. Nunca envie credenciais AWS ao React: o browser recebe apenas URLs temporárias.
 
