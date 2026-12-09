@@ -976,7 +976,9 @@ async function carregarRelatoriosFiltrados(usuario: UsuarioDoc, req: Request) {
   const tiposControle = tipoControle
     ? (tipoControle === "Arm. Feromônio - Lepidópteros"
       ? [tipoControle, "Arm. Feromônio - Epdópterus"]
-      : [tipoControle])
+      : tipoControle === "Arm. Feromônio - Coleópteros"
+        ? [tipoControle, "Arm. Feromônio - Coleopterus"]
+        : [tipoControle])
     : undefined;
 
   const perfil = perfilUsuario(usuario);

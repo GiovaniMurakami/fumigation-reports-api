@@ -1,5 +1,7 @@
 export const TIPO_FEROMONIO_LEPIDOPTEROS = "Arm. Feromônio - Lepidópteros";
 export const TIPO_FEROMONIO_EPDOPTERUS = "Arm. Feromônio - Epdópterus";
+export const TIPO_FEROMONIO_COLEOPTEROS = "Arm. Feromônio - Coleópteros";
+export const TIPO_FEROMONIO_COLEOPTERUS = "Arm. Feromônio - Coleopterus";
 export const TIPO_CONTROLE_PADRAO = "Relatório de controle";
 
 export type PastaAgregada = {
@@ -14,6 +16,7 @@ export function normalizarTipoControlePasta(tipo: unknown) {
   const valor = String(tipo || "").trim();
   if (!valor) return TIPO_CONTROLE_PADRAO;
   if (valor === TIPO_FEROMONIO_EPDOPTERUS) return TIPO_FEROMONIO_LEPIDOPTEROS;
+  if (valor === TIPO_FEROMONIO_COLEOPTERUS) return TIPO_FEROMONIO_COLEOPTEROS;
   return valor;
 }
 
@@ -23,7 +26,7 @@ function dataMs(value: Date | string | null | undefined) {
   return Number.isNaN(time) ? 0 : time;
 }
 
-/** Une aliases (ex.: Epdópterus → Lepidópteros) e ordena pelo mais recente. */
+/** Une aliases (ex.: Epdópterus → Lepidópteros, Coleopterus → Coleópteros) e ordena pelo mais recente. */
 export function mesclarPastasAgregadas(rows: PastaAgregada[]): PastaAgregada[] {
   const pastas = new Map<string, PastaAgregada>();
 

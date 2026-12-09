@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  TIPO_FEROMONIO_COLEOPTEROS,
+  TIPO_FEROMONIO_COLEOPTERUS,
   TIPO_FEROMONIO_EPDOPTERUS,
   TIPO_FEROMONIO_LEPIDOPTEROS,
   mesclarPastasAgregadas,
@@ -12,6 +14,13 @@ describe("normalizarTipoControlePasta", () => {
     assert.equal(
       normalizarTipoControlePasta(TIPO_FEROMONIO_EPDOPTERUS),
       TIPO_FEROMONIO_LEPIDOPTEROS,
+    );
+  });
+
+  it("mapeia Coleopterus para Coleópteros", () => {
+    assert.equal(
+      normalizarTipoControlePasta(TIPO_FEROMONIO_COLEOPTERUS),
+      TIPO_FEROMONIO_COLEOPTEROS,
     );
   });
 
