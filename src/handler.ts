@@ -1,4 +1,4 @@
 import serverless from "serverless-http";
-import { app } from "./app";
+import { criarAplicacao } from "./app";
 
-export const handler = serverless(app, { binary: ["image/*", "application/octet-stream"] });
+export const handler = serverless(criarAplicacao(), { binary: ["image/*", "application/octet-stream"] });

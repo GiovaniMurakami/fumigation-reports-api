@@ -1,0 +1,12 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`PATCH /usuarios/:id/validar > valida body, empresa obrigatória para leitor e usuário inexistente 1`] = `
+{
+  "erros": {
+    "role": [
+      "Invalid option: expected one of "admin"|"funcionario"|"leitor"",
+    ],
+  },
+  "mensagem": "Informe empresa e perfil válidos.",
+}
+`;

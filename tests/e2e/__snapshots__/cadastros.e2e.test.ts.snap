@@ -1,0 +1,26 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`cadastros globais > PUT valida e exige admin 1`] = `
+{
+  "erros": {
+    "assinaturas": [
+      "Invalid input: expected string, received undefined",
+      "Invalid input: expected string, received undefined",
+      "Too small: expected string to have >=2 characters",
+      "Invalid input: expected string, received undefined",
+    ],
+  },
+  "mensagem": "Revise os cadastros globais.",
+}
+`;
+
+exports[`empresas > POST /empresas valida, impede duplicata e exige admin 1`] = `
+{
+  "erros": {
+    "nome": [
+      "Too small: expected string to have >=2 characters",
+    ],
+  },
+  "mensagem": "Revise os dados da empresa.",
+}
+`;

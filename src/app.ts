@@ -1,17 +1,24 @@
-import cors from "cors";
-import express, { NextFunction, Request, Response } from "express";
-import helmet from "helmet";
+import type { Express } from "express";
+import { criarCasosDeUso } from "./composicao/casos";
+import { criarRepositorios, type Repositorios } from "./composicao/repositorios";
 import { criarRotas } from "./composicao/rotas";
-import { obterCorsOrigin, validarConfiguracaoRuntime } from "./helpers/env";
+import { criarServicos, type Servicos } from "./composicao/servicos";
+import { validarConfiguracaoRuntime } from "./helpers/env";
+import { ApiExpress } from "./infra/api/express/api.express";
+import { criarMiddlewaresAcesso } from "./middlewares/express/acesso";
 
-export const app = express();
-app.disable("x-powered-by");
-app.use(helmet({ crossOriginResourcePolicy: false }));
-app.use(cors({ origin: obterCorsOrigin(), credentials: true }));
-app.use(express.json({ limit: "1mb" }));
+export type DependenciasAplicacao = {
+  repositorios?: Partial<Repositorios>;
+  servicos?: Partial<Servicos>;
+};
 
-validarConfiguracaoRuntime();
-criarRotas(app);
+/** Composição da aplicação; gateways podem ser substituídos (ex.: testes). */
+export function criarAplicacao(deps: DependenciasAplicacao = {}): Express {
+  validarConfiguracaoRuntime();
 
-app.use((_req, res) => res.status(404).json({ mensagem: "Rota não encontrada." }));
-app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => { console.error(error); res.status(500).json({ mensagem: "Erro interno inesperado." }); });
+  const repositorios = { ...criarRepositorios(), ...deps.repositorios };
+  const servicos = { ...criarServicos(), ...deps.servicos };
+  const casos = criarCasosDeUso(repositorios, servicos);
+  const rotas = criarRotas(casos, criarMiddlewaresAcesso(repositorios.usuario));
+  return ApiExpress.criar(rotas).retornarAplicacao();
+}

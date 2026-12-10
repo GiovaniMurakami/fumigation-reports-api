@@ -1,0 +1,18 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`POST /auth/cadastro > retorna 400 com erros por campo 1`] = `
+{
+  "erros": {
+    "email": [
+      "Invalid email address",
+    ],
+    "nome": [
+      "Too small: expected string to have >=2 characters",
+    ],
+    "senha": [
+      "Too small: expected string to have >=8 characters",
+    ],
+  },
+  "mensagem": "Dados inválidos.",
+}
+`;

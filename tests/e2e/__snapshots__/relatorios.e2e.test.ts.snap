@@ -1,0 +1,23 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`PATCH /relatorios/:id > valida empresa, datas e evidências 1`] = `
+{
+  "erros": {
+    "dataTratamento": [
+      "Invalid ISO datetime",
+    ],
+  },
+  "mensagem": "Revise os dados do relatório.",
+}
+`;
+
+exports[`POST /relatorios > valida body, fotos, datas e perfil 1`] = `
+{
+  "erros": {
+    "tipoControle": [
+      "Invalid input: expected string, received undefined",
+    ],
+  },
+  "mensagem": "Revise os dados do relatório.",
+}
+`;

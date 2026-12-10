@@ -1,34 +1,46 @@
-import { assinarUrlObjeto } from "../../infra/services/s3Servico";
-import { urlPublicaCompartilhamento } from "./compartilharRelatorio";
+import type { Relatorio } from "../../dominio/entidade/relatorio";
+import type { ArmazenamentoGateway } from "../../dominio/gateway/armazenamentoGateway";
+import { urlPublicaCompartilhamento } from "../../helpers/urlsPublicas";
 
-export const semInternos = (doc: any, opcoes: { incluirLinkCompartilhamento?: boolean } = {}) => {
-  const item = doc.toObject ? doc.toObject() : doc;
-  const { _id, usuarioId, compartilhamento, ...publico } = item;
+export type OpcoesSerializacao = { incluirLinkCompartilhamento?: boolean };
+
+export type RelatorioSerializado = Omit<Relatorio, "usuarioId" | "compartilhamento"> & {
+  compartilhamentoAtivo?: boolean;
+  linkCompartilhamento?: string;
+};
+
+/** Remove campos internos (dono, token de compartilhamento e _id legado do Mongo). */
+export function semInternos(relatorio: Relatorio, opcoes: OpcoesSerializacao = {}): RelatorioSerializado {
+  const { _id: _legado, usuarioId: _usuarioId, compartilhamento, ...publico } = relatorio as Relatorio & { _id?: unknown };
+  const saida: RelatorioSerializado = publico;
   if (opcoes.incluirLinkCompartilhamento) {
     const ativo = Boolean(compartilhamento?.ativo && compartilhamento?.token);
-    publico.compartilhamentoAtivo = ativo;
-    publico.linkCompartilhamento = ativo
-      ? urlPublicaCompartilhamento(String(compartilhamento.token))
-      : "";
+    saida.compartilhamentoAtivo = ativo;
+    saida.linkCompartilhamento = ativo ? urlPublicaCompartilhamento(String(compartilhamento?.token)) : "";
   }
-  return publico;
-};
+  return saida;
+}
 
-export const comFotosAssinadas = async (
-  doc: any,
-  opcoes: { incluirLinkCompartilhamento?: boolean } = {},
-) => {
-  const publico = semInternos(doc, opcoes);
-  if (!process.env.AWS_S3_BUCKET) return publico;
+export class SerializadorRelatorio {
+  private constructor(private readonly armazenamento: ArmazenamentoGateway) {}
 
-  publico.fotos = await Promise.all((publico.fotos || []).map(async (foto: any) => ({
-    ...foto,
-    url: await assinarUrlObjeto(foto.chave) || foto.url,
-  })));
-  publico.assinaturas = await Promise.all((publico.assinaturas || []).map(async (assinatura: any) => ({
-    ...assinatura,
-    url: await assinarUrlObjeto(assinatura.chave) || assinatura.url,
-  })));
+  public static criar(armazenamento: ArmazenamentoGateway) {
+    return new SerializadorRelatorio(armazenamento);
+  }
 
-  return publico;
-};
+  /** Versão pública com URLs de fotos/assinaturas pré-assinadas (quando há bucket). */
+  public async comFotosAssinadas(relatorio: Relatorio, opcoes: OpcoesSerializacao = {}): Promise<RelatorioSerializado> {
+    const publico = semInternos(relatorio, opcoes);
+    if (!this.armazenamento.configurado()) return publico;
+
+    publico.fotos = await Promise.all((publico.fotos || []).map(async (foto) => ({
+      ...foto,
+      url: await this.armazenamento.assinarUrl(foto.chave) || foto.url,
+    })));
+    publico.assinaturas = await Promise.all((publico.assinaturas || []).map(async (assinatura) => ({
+      ...assinatura,
+      url: await this.armazenamento.assinarUrl(String(assinatura.chave)) || assinatura.url,
+    })));
+    return publico;
+  }
+}

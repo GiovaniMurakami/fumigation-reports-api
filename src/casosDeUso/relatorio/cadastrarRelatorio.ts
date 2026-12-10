@@ -1,91 +1,129 @@
 import { v4 as uuid } from "uuid";
-import { z } from "zod";
-import { normalizarLote } from "../../helpers/texto";
-import { relatorioSchema } from "../../infra/api/express/schemas";
-import { getById, putRelatorio } from "../../infra/dynamodb/repositorio";
-import type { CadastroGlobalDoc, RelatorioDoc } from "../../infra/dynamodb/tipos";
-import { gerarNumeroOs } from "./numeroOs";
+import type { CadastroGlobal } from "../../dominio/entidade/cadastroGlobal";
+import type { Relatorio } from "../../dominio/entidade/relatorio";
+import type { PerfilUsuario } from "../../dominio/entidade/usuario";
+import type { CadastroGateway } from "../../dominio/gateway/cadastroGateway";
+import type { EstoqueGateway } from "../../dominio/gateway/estoqueGateway";
+import type { RelatorioGateway } from "../../dominio/gateway/relatorioGateway";
+import { resolverEmpresaRelatorio } from "../../dominio/regras/acessoRelatorios";
+import { consolidarLotes, normalizarLotesQuantidades } from "../../dominio/regras/lotes";
+import { ehCarregamento } from "../../dominio/regras/tiposControle";
+import { ErroPersonalizado } from "../../helpers/error/ErroPersonalizado";
+import { StatusErro } from "../../helpers/error/statusErro";
+import type { DadosRelatorio } from "../../helpers/validacao/schemas";
+import type { CasoDeUso } from "../casoDeUso";
+import { erroEstoque } from "../estoque/erroEstoque";
+import type { GerarNumeroOs } from "./gerarNumeroOs";
+import type { NotificarCriacaoRelatorio } from "./notificarCriacaoRelatorio";
+import type { RelatorioSerializado, SerializadorRelatorio } from "./serializarRelatorio";
 
-const rolesEscrita = new Set(["admin", "funcionario"]);
-const cadastroGlobalId = "global";
+export const FORMULARIO_TITULO_PADRAO = "Registro de controle de pragas";
 
-export class ErroCadastroRelatorio extends Error {
-  status: number;
-
-  constructor(status: number, mensagem: string) {
-    super(mensagem);
-    this.status = status;
-  }
-}
-
-export type PerfilCadastro = {
-  id: string;
-  role: string;
-  empresas: string[];
+export type CadastrarRelatorioInputDto = {
+  perfil: PerfilUsuario;
+  dados: DadosRelatorio;
 };
 
-export function resolverEmpresaRelatorio(perfil: PerfilCadastro, empresaBody?: string) {
-  if (perfil.empresas.length === 1) return perfil.empresas[0];
-  const empresa = empresaBody?.trim() || "";
-  if (perfil.empresas.length > 1) return perfil.empresas.includes(empresa) ? empresa : "";
-  if (rolesEscrita.has(perfil.role)) return empresa;
-  return "";
-}
+const erroParametro = (mensagem: string) => ErroPersonalizado.criar({ mensagem, status: StatusErro.erroParametro });
 
-async function resolverAssinaturas(assinaturaIds: string[]) {
-  if (!assinaturaIds.length) return [];
-  const cadastro = await getById<CadastroGlobalDoc>("cadastro_global", cadastroGlobalId);
-  const ids = new Set(assinaturaIds);
-  return (cadastro?.assinaturas || []).filter((assinatura) => ids.has(assinatura.id));
-}
+export const fotoPertenceAoUsuario = (chave: string, usuarioId: string) => chave.startsWith(`fumigacao/${usuarioId}/`);
 
-export async function cadastrarRelatorio(perfil: PerfilCadastro, data: z.infer<typeof relatorioSchema>) {
-  if (data.fotos.some((foto) => !foto.chave.startsWith(`fumigacao/${perfil.id}/`))) {
-    throw new ErroCadastroRelatorio(400, "Uma ou mais evidências não pertencem a este usuário.");
-  }
-
-  const dataTratamento = data.dataTratamento ? new Date(data.dataTratamento) : new Date();
-  const dataInicio = data.dataInicio ? new Date(data.dataInicio) : undefined;
-  const dataFim = data.dataFim ? new Date(data.dataFim) : undefined;
+export function validarPeriodo(dataInicio: Date | null, dataFim: Date | null) {
   if (dataInicio && dataFim && dataFim < dataInicio) {
-    throw new ErroCadastroRelatorio(400, "A data de fim não pode ser anterior à data de início.");
+    throw erroParametro("A data de fim não pode ser anterior à data de início.");
+  }
+}
+
+type Dependencias = {
+  relatorioGateway: RelatorioGateway;
+  cadastroGateway: CadastroGateway;
+  estoqueGateway: EstoqueGateway;
+  gerarNumeroOs: GerarNumeroOs;
+  notificarCriacao: NotificarCriacaoRelatorio;
+  serializador: SerializadorRelatorio;
+};
+
+/**
+ * Grava o relatório com OS sequencial, dá baixa de estoque em carregamentos (desfazendo a gravação
+ * se a baixa falhar) e notifica por e-mail sem bloquear a criação.
+ */
+export class CadastrarRelatorio implements CasoDeUso<CadastrarRelatorioInputDto, RelatorioSerializado> {
+  private constructor(private readonly deps: Dependencias) {}
+
+  public static criar(deps: Dependencias) {
+    return new CadastrarRelatorio(deps);
   }
 
-  const empresa = resolverEmpresaRelatorio(perfil, data.empresa);
-  if (!empresa) throw new ErroCadastroRelatorio(400, "Informe a empresa do relatório.");
+  public async executar({ perfil, dados }: CadastrarRelatorioInputDto): Promise<RelatorioSerializado> {
+    if (dados.fotos.some((foto) => !fotoPertenceAoUsuario(foto.chave, perfil.id))) {
+      throw erroParametro("Uma ou mais evidências não pertencem a este usuário.");
+    }
 
-  const relatorioId = uuid();
-  const numeroOs = await gerarNumeroOs(dataTratamento, empresa, relatorioId);
-  const lotesQuantidades = (data.lotesQuantidades || []).map((item) => ({
-    lote: normalizarLote(item.lote),
-    quantidade: item.quantidade.trim(),
-  }));
-  const lotes = [
-    ...new Set([
-      ...(data.lotes || []),
-      ...lotesQuantidades.map((item) => item.lote),
+    const dataTratamento = dados.dataTratamento ? new Date(dados.dataTratamento) : new Date();
+    const dataInicio = dados.dataInicio ? new Date(dados.dataInicio) : null;
+    const dataFim = dados.dataFim ? new Date(dados.dataFim) : null;
+    validarPeriodo(dataInicio, dataFim);
+
+    const empresa = resolverEmpresaRelatorio(perfil, dados.empresa);
+    if (!empresa) throw erroParametro("Informe a empresa do relatório.");
+
+    const relatorioId = uuid();
+    const numeroOs = await this.deps.gerarNumeroOs.executar({ dataTratamento, empresa, relatorioId });
+    const lotesQuantidades = normalizarLotesQuantidades(dados.lotesQuantidades || []);
+    const lotes = consolidarLotes(dados.lotes || [], lotesQuantidades.map((item) => item.lote), [numeroOs]);
+    const assinaturas = await this.resolverAssinaturas(dados.assinaturaIds || []);
+
+    const agora = new Date().toISOString();
+    const { assinaturaIds: _assinaturaIds, ...dadosRelatorio } = dados;
+    const relatorio = await this.deps.relatorioGateway.salvar({
+      ...dadosRelatorio,
+      empresa,
+      assinaturas,
+      dataTratamento: dataTratamento.toISOString(),
+      dataInicio: dataInicio ? dataInicio.toISOString() : null,
+      dataFim: dataFim ? dataFim.toISOString() : null,
+      lotes,
+      lotesQuantidades,
       numeroOs,
-    ].map(normalizarLote)),
-  ];
+      formularioTitulo: dados.formularioTitulo || FORMULARIO_TITULO_PADRAO,
+      id: relatorioId,
+      usuarioId: perfil.id,
+      createdAt: agora,
+      updatedAt: agora,
+    });
 
-  const agora = new Date().toISOString();
-  const { assinaturaIds: _assinaturaIds, ...dadosRelatorio } = data;
-  const relatorio: RelatorioDoc = {
-    ...dadosRelatorio,
-    empresa,
-    assinaturas: await resolverAssinaturas(data.assinaturaIds || []),
-    dataTratamento: dataTratamento.toISOString(),
-    dataInicio: dataInicio ? dataInicio.toISOString() : null,
-    dataFim: dataFim ? dataFim.toISOString() : null,
-    lotes,
-    lotesQuantidades,
-    numeroOs,
-    formularioTitulo: data.formularioTitulo || "Registro de controle de pragas",
-    id: relatorioId,
-    usuarioId: perfil.id,
-    createdAt: agora,
-    updatedAt: agora,
-  };
+    if (ehCarregamento(relatorio.tipoControle)) {
+      await this.baixarEstoque(relatorio, perfil);
+    }
 
-  return putRelatorio(relatorio);
+    try {
+      await this.deps.notificarCriacao.executar(relatorio);
+    } catch (emailError) {
+      console.error("Falha ao notificar criação de relatório por e-mail:", emailError);
+    }
+
+    return this.deps.serializador.comFotosAssinadas(relatorio);
+  }
+
+  private async resolverAssinaturas(assinaturaIds: string[]) {
+    if (!assinaturaIds.length) return [];
+    const cadastro: CadastroGlobal | null = await this.deps.cadastroGateway.buscarCadastroGlobal();
+    const ids = new Set(assinaturaIds);
+    return (cadastro?.assinaturas || []).filter((assinatura) => ids.has(assinatura.id));
+  }
+
+  private async baixarEstoque(relatorio: Relatorio, perfil: PerfilUsuario) {
+    try {
+      await this.deps.estoqueGateway.baixarCarregamento({
+        relatorioId: relatorio.id,
+        produto: relatorio.produto || "",
+        lotesQuantidades: relatorio.lotesQuantidades || [],
+        usuarioId: perfil.id,
+        usuarioNome: perfil.nome,
+      });
+    } catch (error) {
+      await this.deps.relatorioGateway.excluir(relatorio.id);
+      throw erroEstoque(error, "Não foi possível dar baixa no estoque.");
+    }
+  }
 }

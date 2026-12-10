@@ -1,9 +1,0 @@
-export type {
-  CadastroGlobalDoc as CadastroGlobal,
-  ClienteDoc as Cliente,
-  EmpresaDoc as Empresa,
-  FuncionarioDoc as Funcionario,
-  OsCounterDoc as OsCounter,
-  RelatorioDoc as Relatorio,
-  UsuarioDoc as Usuario,
-} from "./infra/dynamodb/tipos";
