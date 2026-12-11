@@ -8,7 +8,9 @@ export const autenticarJwt = (req: Request, res: Response, next: NextFunction) =
       res.status(401).json({ mensagem: "Autenticação necessária." });
       return;
     }
-    req.usuarioId = verificarTokenAcesso(raw).id;
+    const payload = verificarTokenAcesso(raw);
+    req.usuarioId = payload.id;
+    req.tokenEmitidoEm = payload.iat;
   } catch {
     res.status(401).json({ mensagem: "Sessão inválida ou expirada." });
     return;

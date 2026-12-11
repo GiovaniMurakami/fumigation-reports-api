@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import { CadastrarUsuario } from "../../../../../casosDeUso/auth/cadastrarUsuario";
+import { ipCliente } from "../../../../../helpers/ipCliente";
 import { tratarErroRota } from "../../../../../helpers/tratarErroRota";
 import { cadastroSchema } from "../../../../../helpers/validacao/schemas";
 import { validarBody } from "../../../../../helpers/validacao/validarBody";
@@ -25,7 +26,7 @@ export class CadastrarUsuarioRota implements Rotas {
         const dados = validarBody(cadastroSchema, request.body, response, { mensagem: "Dados inválidos.", detalharErros: true });
         if (!dados) return;
 
-        response.status(201).json(await this.casoDeUso.executar(dados));
+        response.status(201).json(await this.casoDeUso.executar({ ...dados, ip: ipCliente(request) }));
       } catch (error) {
         tratarErroRota(error, response, next);
       }

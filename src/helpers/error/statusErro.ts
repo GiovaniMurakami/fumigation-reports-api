@@ -5,6 +5,7 @@ export enum StatusErro {
   erroNaoEncontrado = 404,
   erroConflito = 409,
   erroArquivoGrande = 413,
+  erroMuitasTentativas = 429,
   erroServidor = 500,
   erroGateway = 502,
   erroIndisponivel = 503,

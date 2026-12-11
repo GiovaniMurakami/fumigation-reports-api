@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import { SolicitarRedefinicaoSenha } from "../../../../../casosDeUso/auth/solicitarRedefinicaoSenha";
+import { ipCliente } from "../../../../../helpers/ipCliente";
 import { tratarErroRota } from "../../../../../helpers/tratarErroRota";
 import { esqueciSenhaSchema } from "../../../../../helpers/validacao/schemas";
 import { validarBody } from "../../../../../helpers/validacao/validarBody";
@@ -25,7 +26,7 @@ export class SolicitarRedefinicaoSenhaRota implements Rotas {
         const dados = validarBody(esqueciSenhaSchema, request.body, response, { mensagem: "Informe um e-mail válido." });
         if (!dados) return;
 
-        response.json(await this.casoDeUso.executar(dados));
+        response.json(await this.casoDeUso.executar({ ...dados, ip: ipCliente(request) }));
       } catch (error) {
         tratarErroRota(error, response, next);
       }

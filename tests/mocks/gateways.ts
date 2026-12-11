@@ -6,6 +6,7 @@ import type { CadastroGateway } from "../../src/dominio/gateway/cadastroGateway"
 import type { EmailGateway } from "../../src/dominio/gateway/emailGateway";
 import type { EmpresaGateway } from "../../src/dominio/gateway/empresaGateway";
 import type { EstoqueGateway } from "../../src/dominio/gateway/estoqueGateway";
+import type { LimiteTentativasGateway } from "../../src/dominio/gateway/limiteTentativasGateway";
 import type { OsGateway } from "../../src/dominio/gateway/osGateway";
 import type { PacoteGateway } from "../../src/dominio/gateway/pacoteGateway";
 import type { RelatorioGateway } from "../../src/dominio/gateway/relatorioGateway";
@@ -91,6 +92,31 @@ export function mockArmazenamentoGateway(configurado = false): Mocked<Armazename
     assinarUrl: vi.fn<ArmazenamentoGateway["assinarUrl"]>(async (chave: string) => (configurado ? `https://assinado/${chave}` : null)),
     baixar: vi.fn<ArmazenamentoGateway["baixar"]>(),
   };
+}
+
+/** Limitador em memória (janela fixa pelo relógio, como o do DynamoDB). */
+export class LimiteTentativasMemoria implements LimiteTentativasGateway {
+  contadores = new Map<string, number>();
+
+  private chave(chave: string, janelaSegundos: number) {
+    const agora = Math.floor(Date.now() / 1000);
+    return `${chave}|${agora - (agora % janelaSegundos)}`;
+  }
+
+  async contar(chave: string, janelaSegundos: number) {
+    return this.contadores.get(this.chave(chave, janelaSegundos)) || 0;
+  }
+
+  async registrar(chave: string, janelaSegundos: number) {
+    const id = this.chave(chave, janelaSegundos);
+    const total = (this.contadores.get(id) || 0) + 1;
+    this.contadores.set(id, total);
+    return total;
+  }
+
+  async limpar(chave: string, janelaSegundos: number) {
+    this.contadores.delete(this.chave(chave, janelaSegundos));
+  }
 }
 
 export function usuarioFake(parcial: Partial<Usuario> = {}): Usuario {

@@ -16,6 +16,8 @@ export type Usuario = {
   refreshTokenExpiraEm?: string | Date | null;
   resetSenhaHash?: string;
   resetSenhaExpiraEm?: string | Date | null;
+  /** Access tokens com `iat` anterior são recusados. */
+  senhaAlteradaEm?: string | null;
   createdAt?: string;
   updatedAt?: string;
 };
