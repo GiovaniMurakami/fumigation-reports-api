@@ -82,13 +82,28 @@ describe("POST /auth/cadastro", () => {
     });
   });
 
-  it("recusa e-mail duplicado com 409", async () => {
-    criarUsuario({ email: "dup@teste.com" });
-    const res = await (await api())
-      .post("/auth/cadastro")
-      .send({ nome: "Dup", email: "DUP@teste.com", senha: "senha-forte-1" });
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ mensagem: "E-mail já cadastrado." });
+  it("e-mail duplicado recebe a mesma resposta de um cadastro novo, sem gravar", async () => {
+    const { usuario } = criarUsuario({ email: "dup@teste.com" });
+    const http = await api();
+    const novo = await http.post("/auth/cadastro").send({ nome: "Novo", email: "novo@teste.com", senha: "senha-forte-1" });
+    const res = await http.post("/auth/cadastro").send({ nome: "Dup", email: "DUP@teste.com", senha: "senha-forte-1" });
+
+    expect(res.status).toBe(novo.status);
+    expect(Object.keys(res.body).sort()).toEqual(Object.keys(novo.body).sort());
+    expect(res.body).toMatchObject({ email: "dup@teste.com", role: "leitor", status: "pendente", mensagem: novo.body.mensagem });
+    expect(res.body.id).not.toBe(usuario.id);
+    expect(dynamo.docs("usuario").filter((item) => item.email === "dup@teste.com")).toHaveLength(1);
+    expect(dynamo.item("usuario", usuario.id)!.payload.nome).toBe(usuario.nome);
+  });
+
+  it("limita cadastros por IP com 429", async () => {
+    const http = await api();
+    for (let i = 0; i < 5; i += 1) {
+      expect((await http.post("/auth/cadastro").send({ nome: "Ana", email: `ana${i}@teste.com`, senha: "senha-forte-1" })).status).toBe(201);
+    }
+    const res = await http.post("/auth/cadastro").send({ nome: "Ana", email: "ana9@teste.com", senha: "senha-forte-1" });
+    expect(res.status).toBe(429);
+    expect(res.body).toEqual({ mensagem: "Muitas tentativas. Aguarde alguns minutos e tente novamente." });
   });
 
   it("retorna 400 com erros por campo", async () => {
@@ -133,7 +148,8 @@ describe("POST /auth/login", () => {
     const decodificado = jwt.decode(res.body.token, { complete: true }) as any;
     expect(decodificado.header.alg).toBe("HS384");
     expect(decodificado.payload).toMatchObject({ id: usuario.id, email: "login@teste.com", nome: "Login", role: "funcionario" });
-    expect(decodificado.payload.exp - decodificado.payload.iat).toBe(8 * 60 * 60);
+    expect(decodificado.payload.exp - decodificado.payload.iat).toBe(15 * 60);
+    expect(decodificado.payload).toMatchObject({ iss: "fumigation-reports-api", aud: "fumigation-reports-api" });
 
     const salvo = dynamo.item("usuario", usuario.id)!.payload;
     expect(salvo.refreshTokenHash).toBe(hashToken(res.body.refreshToken));
@@ -143,11 +159,25 @@ describe("POST /auth/login", () => {
     expect(dias).toBeLessThanOrEqual(30);
   });
 
-  it("perfil sem role/status é tratado como admin ativo", async () => {
+  it("perfil sem role/status falha fechado (leitor pendente)", async () => {
     criarUsuario({ email: "legado@teste.com", role: undefined, status: undefined });
     const res = await (await api()).post("/auth/login").send({ email: "legado@teste.com", senha: SENHA_PADRAO });
-    expect(res.status).toBe(200);
-    expect(res.body.usuario).toMatchObject({ role: "admin", status: "ativo" });
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ mensagem: "Cadastro aguardando validação de um admin." });
+  });
+
+  it("10 falhas por IP ou por e-mail bloqueiam o login com 429", async () => {
+    criarUsuario({ email: "alvo@teste.com" });
+    const http = await api();
+    for (let i = 0; i < 10; i += 1) {
+      expect((await http.post("/auth/login").send({ email: "alvo@teste.com", senha: "errada" })).status).toBe(401);
+    }
+    const bloqueado = await http.post("/auth/login").send({ email: "alvo@teste.com", senha: SENHA_PADRAO });
+    expect(bloqueado.status).toBe(429);
+    expect(bloqueado.body).toEqual({ mensagem: "Muitas tentativas. Aguarde alguns minutos e tente novamente." });
+    const contadores = [...dynamo.itens.values()].filter((item) => String(item.pk).startsWith("LIMITE#login:"));
+    expect(contadores).toHaveLength(2);
+    expect(contadores.every((item) => typeof item.expiraEm === "number" && !String(item.pk).includes("alvo@"))).toBe(true);
   });
 
   it("valida body, credenciais e status", async () => {
@@ -287,7 +317,7 @@ describe("POST /auth/esqueci-senha e /auth/redefinir-senha", () => {
 
   it("redefine a senha, limpa tokens e permite novo login", async () => {
     const token = "r".repeat(43);
-    const { usuario } = criarUsuario({
+    const { usuario, auth } = criarUsuario({
       email: "red@teste.com",
       resetSenhaHash: hashToken(token),
       resetSenhaExpiraEm: new Date(Date.now() + 3600000).toISOString(),
@@ -301,6 +331,12 @@ describe("POST /auth/esqueci-senha e /auth/redefinir-senha", () => {
     expect(res.body).toEqual({ mensagem: "Senha atualizada. Você já pode entrar." });
     const salvo = dynamo.item("usuario", usuario.id)!.payload;
     expect(salvo).toMatchObject({ resetSenhaHash: "", resetSenhaExpiraEm: null, refreshTokenHash: "", refreshTokenExpiraEm: null });
+    expect(salvo.senhaAlteradaEm).toEqual(expect.any(String));
+
+    dynamo.itens.get(`ENTITY#usuario|ID#${usuario.id}`)!.payload.senhaAlteradaEm = new Date(Date.now() + 5000).toISOString();
+    const antigo = await http.get("/usuarios").set(auth);
+    expect(antigo.status).toBe(401);
+    expect(antigo.body).toEqual({ mensagem: "Sessão inválida ou expirada." });
 
     expect((await http.post("/auth/login").send({ email: "red@teste.com", senha: "nova-senha-123" })).status).toBe(200);
     const reuso = await http.post("/auth/redefinir-senha").send({ token, senha: "outra-senha-123" });

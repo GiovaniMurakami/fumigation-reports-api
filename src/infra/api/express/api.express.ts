@@ -20,8 +20,10 @@ export class ApiExpress {
 
   private adicionarMiddlewares() {
     this.app.disable("x-powered-by");
+    // serverless-http já preenche o remoteAddress com o sourceIp do API Gateway; X-Forwarded-For é ignorado.
+    this.app.set("trust proxy", false);
     this.app.use(helmet({ crossOriginResourcePolicy: false }));
-    this.app.use(cors({ origin: obterCorsOrigin(), credentials: true }));
+    this.app.use(cors({ origin: obterCorsOrigin(), credentials: false }));
     this.app.use(express.json({ limit: "1mb" }));
   }
 

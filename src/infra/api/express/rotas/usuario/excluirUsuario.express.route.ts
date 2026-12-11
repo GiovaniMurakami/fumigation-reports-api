@@ -22,7 +22,7 @@ export class ExcluirUsuarioRota implements Rotas {
   public getHandler() {
     return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
       try {
-        response.json(await this.casoDeUso.executar({ id: String(request.params.id), adminId: request.usuario!.id }));
+        response.json(await this.casoDeUso.executar({ id: String(request.params.id), admin: request.usuario! }));
       } catch (error) {
         tratarErroRota(error, response, next);
       }

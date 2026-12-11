@@ -31,7 +31,7 @@ export class S3Servico implements ArmazenamentoGateway {
     return bucket() ? `${bucket()}.s3.${regiao()}.amazonaws.com` : "";
   }
 
-  public async gerarUrlUpload(input: { usuarioId: string; nome: string; contentType: string; chaveId: string }): Promise<UrlUpload | null> {
+  public async gerarUrlUpload(input: { usuarioId: string; nome: string; contentType: string; tamanho: number; chaveId: string }): Promise<UrlUpload | null> {
     const nomeBucket = bucket();
     if (!nomeBucket) return null;
 
@@ -39,8 +39,8 @@ export class S3Servico implements ArmazenamentoGateway {
     const chave = `fumigacao/${input.usuarioId}/${new Date().toISOString().slice(0, 10)}/${input.chaveId}.${ext}`;
     const uploadUrl = await getSignedUrl(
       this.obterCliente(),
-      new PutObjectCommand({ Bucket: nomeBucket, Key: chave, ContentType: input.contentType }),
-      { expiresIn: 300 },
+      new PutObjectCommand({ Bucket: nomeBucket, Key: chave, ContentType: input.contentType, ContentLength: input.tamanho }),
+      { expiresIn: 300, signableHeaders: new Set(["content-type", "content-length"]) },
     );
 
     return { uploadUrl, chave, url: `https://${nomeBucket}.s3.${regiao()}.amazonaws.com/${chave}` };

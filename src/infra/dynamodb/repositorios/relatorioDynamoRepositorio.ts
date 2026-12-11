@@ -20,11 +20,11 @@ export class RelatorioDynamoRepositorio extends BaseDynamoRepositorio implements
   }
 
   public async buscarPorTokenCompartilhamento(hash: string) {
-    const relatorios = await this.listar();
+    const relatorios = await this.buscarDocsPorToken<Relatorio>("relatorio", `SHARE#${hash}`);
     return relatorios.find((item) =>
       !item.excluidoEm
       && item.compartilhamento?.ativo
-      && item.compartilhamento?.tokenHash === hash,
+      && (item.compartilhamento.tokenHash === hash || item.compartilhamento.tokenHashLegado === hash),
     ) || null;
   }
 

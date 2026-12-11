@@ -1,3 +1,5 @@
+import { escopoPacote } from "../../src/dominio/regras/compartilhamento";
+import { derivarTokenCompartilhamento } from "../../src/helpers/token";
 import { api, criarRelatorio, criarUsuario, dynamo, hashToken, resetarHarness, semearDoc } from "./harness";
 
 vi.mock("../../src/infra/dynamodb/cliente", async () => (await import("./harness")).mockClienteDynamo());
@@ -11,6 +13,7 @@ beforeEach(() => {
 
 const somenteLeitura = { mensagem: "Seu perfil possui apenas permissão de leitura." };
 const tokenDaUrl = (url: string) => url.split("/").pop() as string;
+const ESCOPO_ACME = escopoPacote({ empresas: ["Acme"], tiposControle: [] });
 
 describe("compartilhamento de relatório", () => {
   it("cria link público, reutiliza e permite leitura pública", async () => {
@@ -22,12 +25,16 @@ describe("compartilhamento de relatório", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ url: expect.stringMatching(/^https:\/\/app\.teste\/compartilhado\/[\w-]{43}$/), reutilizado: false });
     const token = tokenDaUrl(res.body.url);
-    expect(dynamo.item("relatorio", "r1")!.payload.compartilhamento).toEqual({
-      token,
+    expect(token).toBe(derivarTokenCompartilhamento("relatorio", "r1", 1));
+    const item = dynamo.item("relatorio", "r1")!;
+    expect(item.payload.compartilhamento).toEqual({
       tokenHash: hashToken(token),
+      tokenHashLegado: null,
+      versao: 1,
       ativo: true,
       criadoEm: expect.any(String),
     });
+    expect(item.gsi3pk).toBe(`SHARE#${hashToken(token)}`);
 
     const novamente = await http.post("/relatorios/r1/compartilhar").set(auth);
     expect(novamente.body).toEqual({ url: res.body.url, reutilizado: true });
@@ -57,14 +64,38 @@ describe("compartilhamento de relatório", () => {
     const res = await http.delete("/relatorios/r1/compartilhar").set(auth);
     expect(res.status).toBe(204);
     expect(dynamo.item("relatorio", "r1")!.payload.compartilhamento).toEqual({
-      token: null,
       tokenHash: null,
+      tokenHashLegado: null,
+      versao: 1,
       ativo: false,
       criadoEm: "2026-01-01T00:00:00.000Z",
     });
+    expect(dynamo.item("relatorio", "r1")).not.toHaveProperty("gsi3pk");
     const publico = await http.get("/publico/relatorios/tok");
     expect(publico.status).toBe(404);
     expect(publico.body).toEqual({ mensagem: "Este compartilhamento não existe ou foi revogado." });
+  });
+
+  it("link legado continua abrindo após migrar para o token derivado; novo compartilhamento após revogar muda o link", async () => {
+    criarRelatorio({ id: "r1", compartilhamento: { token: "tok", tokenHash: hashToken("tok"), ativo: true, criadoEm: "2026-01-01T00:00:00.000Z" } });
+    const { auth } = criarUsuario({ role: "funcionario" });
+    const http = await api();
+
+    const migrado = await http.post("/relatorios/r1/compartilhar").set(auth);
+    const derivado = derivarTokenCompartilhamento("relatorio", "r1", 1);
+    expect(migrado.body).toEqual({ url: `https://app.teste/compartilhado/${derivado}`, reutilizado: true });
+    const item = dynamo.item("relatorio", "r1")!;
+    expect(item.payload.compartilhamento).not.toHaveProperty("token");
+    expect(item).toMatchObject({ gsi3pk: `SHARE#${hashToken(derivado)}`, gsi4pk: `SHARE#${hashToken("tok")}` });
+    expect((await http.get("/publico/relatorios/tok")).status).toBe(200);
+    expect((await http.get(`/publico/relatorios/${derivado}`)).status).toBe(200);
+    expect((await http.get("/relatorios/r1").set(auth)).body.linkCompartilhamento).toBe(`https://app.teste/compartilhado/${derivado}`);
+
+    await http.delete("/relatorios/r1/compartilhar").set(auth);
+    expect((await http.get("/publico/relatorios/tok")).status).toBe(404);
+    expect((await http.get(`/publico/relatorios/${derivado}`)).status).toBe(404);
+    const novo = await http.post("/relatorios/r1/compartilhar").set(auth);
+    expect(novo.body.url).toBe(`https://app.teste/compartilhado/${derivarTokenCompartilhamento("relatorio", "r1", 2)}`);
   });
 
   it("revogar não verifica exclusão (comportamento atual)", async () => {
@@ -124,7 +155,7 @@ describe("pacotes de compartilhamento", () => {
       total: 2,
     });
     const token = tokenDaUrl(res.body.url);
-    const pacoteId = "pacote:2026-W10:arm-feromonio-lepidopteros";
+    const pacoteId = `pacote:2026-W10:arm-feromonio-lepidopteros:escopo:${ESCOPO_ACME}`;
     const item = dynamo.item("pacote_compartilhamento", pacoteId)!;
     expect(item).toMatchObject({
       pk: "ENTITY#pacote_compartilhamento",
@@ -132,7 +163,9 @@ describe("pacotes de compartilhamento", () => {
       gsi1pk: "TYPE#pacote_compartilhamento",
       collection: "fumigacao_pacotes_compartilhamento",
       source: "api",
+      gsi3pk: `PACOTE#${hashToken(token)}`,
     });
+    expect(token).toBe(derivarTokenCompartilhamento("pacote", pacoteId, 1));
     expect(item.payload).toEqual({
       id: pacoteId,
       weekKey: "2026-W10",
@@ -141,11 +174,16 @@ describe("pacotes de compartilhamento", () => {
       tipoControle: "Arm. Feromônio - Lepidópteros",
       cliente: "",
       relatorioIds: ["lep", "epd"],
-      token,
       tokenHash: hashToken(token),
+      tokenHashLegado: null,
+      versao: 1,
       ativo: true,
+      escopo: ESCOPO_ACME,
+      empresas: ["Acme"],
+      tiposControleEscopo: [],
       criadoEm: expect.any(String),
       criadoPor: usuario.id,
+      atualizadoPor: usuario.id,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
@@ -154,8 +192,9 @@ describe("pacotes de compartilhamento", () => {
 
     const publico = await http.get(`/publico/pacotes/${token}`);
     expect(publico.status).toBe(200);
-    const shareLep = dynamo.item("relatorio", "lep")!.payload.compartilhamento.token;
-    const shareEpd = dynamo.item("relatorio", "epd")!.payload.compartilhamento.token;
+    const shareLep = derivarTokenCompartilhamento("relatorio", "lep", 1);
+    const shareEpd = derivarTokenCompartilhamento("relatorio", "epd", 1);
+    expect(dynamo.item("relatorio", "lep")!.payload.compartilhamento.tokenHash).toBe(hashToken(shareLep));
     expect(publico.body).toEqual({
       weekKey: "2026-W10",
       inicio: "2026-03-02",
@@ -198,13 +237,13 @@ describe("pacotes de compartilhamento", () => {
     const primeiro = await http.post("/relatorios/semanais/compartilhar").set(auth).send({
       weekKey: "2026-W10", inicio: "2026-03-02", fim: "2026-03-08", tipoControle: "Fumigação", relatorioIds: ["fum"],
     });
-    const criadoEm = dynamo.item("pacote_compartilhamento", "pacote:2026-W10:fumigacao")!.payload.criadoEm;
+    const criadoEm = dynamo.item("pacote_compartilhamento", "pacote:2026-W10:fumigacao:escopo:todas")!.payload.criadoEm;
 
     const segundo = await http.post("/relatorios/semanais/compartilhar").set(auth).send({
       weekKey: "2026-W10", tipoControle: "Fumigação", relatorioIds: ["fum"],
     });
     expect(segundo.body).toEqual({ ...primeiro.body });
-    expect(dynamo.item("pacote_compartilhamento", "pacote:2026-W10:fumigacao")!.payload.criadoEm).toBe(criadoEm);
+    expect(dynamo.item("pacote_compartilhamento", "pacote:2026-W10:fumigacao:escopo:todas")!.payload.criadoEm).toBe(criadoEm);
   });
 
   it("monta pacote por cliente e por tipo+cliente", async () => {
@@ -216,7 +255,7 @@ describe("pacotes de compartilhamento", () => {
       weekKey: "dia:2026-03-03", cliente: "Acme", relatorioIds: ["lep", "epd", "fum"],
     });
     expect(cliente.body).toMatchObject({ tipoControle: "", cliente: "Acme", total: 2, inicio: "", fim: "" });
-    expect(dynamo.item("pacote_compartilhamento", "pacote:dia:2026-03-03:cliente:acme")).toBeDefined();
+    expect(dynamo.item("pacote_compartilhamento", "pacote:dia:2026-03-03:cliente:acme:escopo:todas")).toBeDefined();
 
     const publico = await http.get(`/publico/pacotes/${tokenDaUrl(cliente.body.url)}`);
     expect(publico.body).toMatchObject({ titulo: "Cliente: Acme", tipoControle: "Cliente: Acme", cliente: "Acme", total: 2 });
@@ -230,7 +269,7 @@ describe("pacotes de compartilhamento", () => {
       weekKey: "dia:2026-03-03", cliente: "Acme", tipoControle: "Fumigação", relatorioIds: ["lep", "fum"],
     });
     expect(ambos.body).toMatchObject({ tipoControle: "Fumigação", cliente: "Acme", total: 1 });
-    expect(dynamo.item("pacote_compartilhamento", "pacote:dia:2026-03-03:fumigacao:cliente:acme")).toBeDefined();
+    expect(dynamo.item("pacote_compartilhamento", "pacote:dia:2026-03-03:fumigacao:cliente:acme:escopo:todas")).toBeDefined();
   });
 
   it("valida pedido e relatórios", async () => {
@@ -263,7 +302,7 @@ describe("pacotes de compartilhamento", () => {
 
     const res = await http.delete("/relatorios/semanais/compartilhar?weekKey=2026-W10&tipoControle=Fumigação").set(auth);
     expect(res.status).toBe(204);
-    expect(dynamo.item("pacote_compartilhamento", "pacote:2026-W10:fumigacao")!.payload.ativo).toBe(false);
+    expect(dynamo.item("pacote_compartilhamento", "pacote:2026-W10:fumigacao:escopo:todas")!.payload).toMatchObject({ ativo: false, versao: 2 });
     const publico = await http.get(`/publico/pacotes/${token}`);
     expect(publico.status).toBe(404);
     expect(publico.body).toEqual({ mensagem: "Este pacote não existe ou foi revogado." });
@@ -271,6 +310,42 @@ describe("pacotes de compartilhamento", () => {
     const cliente = await http.post("/relatorios/semanais/compartilhar").set(auth).send({ weekKey: "d", cliente: "Acme", relatorioIds: ["fum"] });
     expect(cliente.status).toBe(200);
     expect((await http.delete("/relatorios/semanais/compartilhar").set(auth).send({ weekKey: "d", cliente: "Acme" })).status).toBe(204);
+  });
+
+  it("pacotes são isolados por escopo de empresa: sem reaproveitar nem revogar o de outra empresa", async () => {
+    semearSemana();
+    const { auth: acme } = criarUsuario({ role: "funcionario", empresas: ["Acme"] });
+    const { auth: beta } = criarUsuario({ role: "funcionario", empresas: ["Beta"] });
+    const http = await api();
+    const corpo = { weekKey: "2026-W10", tipoControle: "Arm. Feromônio - Lepidópteros", relatorioIds: ["lep", "beta"] };
+
+    const deAcme = await http.post("/relatorios/semanais/compartilhar").set(acme).send(corpo);
+    const deBeta = await http.post("/relatorios/semanais/compartilhar").set(beta).send(corpo);
+    expect(deAcme.body.total).toBe(1);
+    expect(deBeta.body.total).toBe(1);
+    expect(deAcme.body.url).not.toBe(deBeta.body.url);
+
+    const publicoAcme = await http.get(`/publico/pacotes/${tokenDaUrl(deAcme.body.url)}`);
+    expect(publicoAcme.body.itens.map((item: any) => item.id)).toEqual(["lep"]);
+
+    expect((await http.delete("/relatorios/semanais/compartilhar").set(beta).send({ weekKey: "2026-W10", tipoControle: corpo.tipoControle })).status).toBe(204);
+    expect((await http.get(`/publico/pacotes/${tokenDaUrl(deAcme.body.url)}`)).status).toBe(200);
+    expect((await http.get(`/publico/pacotes/${tokenDaUrl(deBeta.body.url)}`)).status).toBe(404);
+  });
+
+  it("pacote legado (sem escopo) só é revogado por quem vê todos os relatórios dele", async () => {
+    semearSemana();
+    semearDoc("pacote_compartilhamento", { id: "pacote:2026-W10:arm-feromonio-lepidopteros", weekKey: "2026-W10", tipoControle: "Arm. Feromônio - Lepidópteros", relatorioIds: ["lep", "beta"], token: "t", tokenHash: hashToken("t"), ativo: true });
+    const { auth: acme } = criarUsuario({ role: "funcionario", empresas: ["Acme"] });
+    const { auth: admin } = criarUsuario();
+    const http = await api();
+    const alvo = { weekKey: "2026-W10", tipoControle: "Arm. Feromônio - Lepidópteros" };
+
+    expect((await http.get("/publico/pacotes/t")).status).toBe(200);
+    expect((await http.delete("/relatorios/semanais/compartilhar").set(acme).send(alvo)).status).toBe(404);
+    expect((await http.get("/publico/pacotes/t")).status).toBe(200);
+    expect((await http.delete("/relatorios/semanais/compartilhar").set(admin).send(alvo)).status).toBe(204);
+    expect((await http.get("/publico/pacotes/t")).status).toBe(404);
   });
 
   it("revogação valida pedido e existência", async () => {

@@ -19,15 +19,18 @@ export function normalizarEmpresasPerfil(usuario: { empresas?: unknown; empresa?
   return [...new Set([...empresas, ...legado].map((item) => String(item || "").trim()).filter(Boolean))];
 }
 
-/** Usuários sem role/status (legado) são tratados como admin ativo. */
+/**
+ * Sem role/status o perfil fica com o menor privilégio (leitor pendente).
+ * Legados devem ser migrados antes (scripts/migrarRoleStatusUsuarios.ts).
+ */
 export function perfilUsuario(usuario: Usuario): PerfilUsuario {
   const empresas = normalizarEmpresasPerfil(usuario);
   return {
     id: usuario.id,
     nome: usuario.nome,
     email: usuario.email,
-    role: usuario.role || "admin",
-    status: usuario.status || "ativo",
+    role: usuario.role || "leitor",
+    status: usuario.status || "pendente",
     empresas,
     empresa: empresas[0] || "",
     tiposControle: normalizarTiposControle(usuario),
@@ -53,6 +56,19 @@ export const usuarioAtivo = (perfil: { status: string }) => perfil.status === "a
 export const podeEscrever = (perfil: { role: string }) => ROLES_ESCRITA.has(perfil.role);
 
 export const ehAdmin = (perfil: { role: string }) => perfil.role === "admin";
+
+/** Admin vinculado a empresas: só administra usuários e empresas desse conjunto. */
+export const adminRestrito = (perfil: { role: string; empresas: string[] }) => ehAdmin(perfil) && perfil.empresas.length > 0;
+
+export const contidoEm = (itens: string[], permitidos: string[]) => itens.every((item) => permitidos.includes(item));
+
+/** Admin restrito alcança usuários com empresas dentro das suas e cadastros pendentes ainda sem empresa. */
+export function usuarioAdministravelPor(admin: PerfilUsuario, alvo: Usuario) {
+  if (!adminRestrito(admin)) return true;
+  const perfilAlvo = perfilUsuario(alvo);
+  if (!perfilAlvo.empresas.length) return perfilAlvo.status === "pendente";
+  return contidoEm(perfilAlvo.empresas, admin.empresas);
+}
 
 /** Perfis de escrita sem empresas vinculadas têm acesso global. */
 function empresaLiberada(perfil: PerfilAcesso, empresa: string) {

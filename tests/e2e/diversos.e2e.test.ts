@@ -32,10 +32,14 @@ describe("health e rota inexistente", () => {
     expect(res.body).toEqual({ mensagem: "Erro interno inesperado." });
   });
 
-  it("CORS liberado com CORS_ORIGIN=*", async () => {
-    const res = await (await api()).get("/health").set("Origin", "https://qualquer.com");
-    expect(res.headers["access-control-allow-origin"]).toBe("https://qualquer.com");
-    expect(res.headers["access-control-allow-credentials"]).toBe("true");
+  it("CORS só libera as origens configuradas e sem credenciais", async () => {
+    const http = await api();
+    const permitida = await http.get("/health").set("Origin", "http://localhost:5173");
+    expect(permitida.headers["access-control-allow-origin"]).toBe("http://localhost:5173");
+    expect(permitida.headers).not.toHaveProperty("access-control-allow-credentials");
+
+    const outra = await http.get("/health").set("Origin", "https://qualquer.com");
+    expect(outra.headers).not.toHaveProperty("access-control-allow-origin");
   });
 });
 
@@ -116,14 +120,14 @@ describe("GET /estoque/disponivel", () => {
     const { auth } = criarUsuario();
     const http = await api();
 
-    vi.stubGlobal("fetch", vi.fn(async () => respostaJson({ mensagem: "Proibido" }, 403)));
+    vi.stubGlobal("fetch", vi.fn(async () => respostaJson({ mensagem: "Token do estoque inválido: detalhe interno" }, 403)));
     const proibido = await http.get("/estoque/disponivel").set(auth);
     expect(proibido.status).toBe(403);
-    expect(proibido.body).toEqual({ mensagem: "Proibido" });
+    expect(proibido.body).toEqual({ mensagem: "Sem permissão para consultar o estoque." });
 
     vi.stubGlobal("fetch", vi.fn(async () => new Response("não json", { status: 500 })));
     const semCorpo = await http.get("/estoque/disponivel").set(auth);
-    expect(semCorpo.status).toBe(500);
+    expect(semCorpo.status).toBe(502);
     expect(semCorpo.body).toEqual({ mensagem: "Falha ao consultar estoque." });
 
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("rede"); }));
@@ -154,30 +158,44 @@ describe("GET /imagens/proxy", () => {
     }
   });
 
-  it("assina URLs sem query e devolve a imagem com cabeçalhos", async () => {
+  const dataAmz = (data: Date) => data.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const assinada = (caminho: string, emitida = new Date()) =>
+    `${base}${caminho}?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA%2F20260301%2Fus-east-1%2Fs3%2Faws4_request`
+    + `&X-Amz-Date=${dataAmz(emitida)}&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=abc`;
+
+  it("recusa URL sem assinatura ou vencida sem assinar nada nem buscar", async () => {
+    const fetchMock = vi.fn(async () => imagem("x"));
+    vi.stubGlobal("fetch", fetchMock);
+    const http = await api();
+    for (const url of [
+      `${base}/fumigacao/u1/a.png`,
+      `${base}/fumigacao/a.png?X-Amz-Signature=abc`,
+      assinada("/fumigacao/a.png", new Date(Date.now() - 2 * 3600 * 1000)),
+    ]) {
+      const res = await http.get("/imagens/proxy").query({ url });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ mensagem: "Link da imagem inválido ou expirado. Recarregue a página." });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("busca a URL pré-assinada como veio e devolve a imagem com cabeçalhos", async () => {
     const fetchMock = vi.fn(async () => imagem(new Uint8Array([1, 2, 3])));
     vi.stubGlobal("fetch", fetchMock);
-    const res = await (await api()).get("/imagens/proxy").query({ url: `${base}/fumigacao/u1/a%20b.png` });
+    const url = assinada("/fumigacao/u1/a%20b.png");
+    const res = await (await api()).get("/imagens/proxy").query({ url });
 
     expect(res.status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledWith("https://assinado.teste/fumigacao/u1/a b.png?get", { redirect: "error" });
+    expect(fetchMock).toHaveBeenCalledWith(url, { redirect: "error" });
     expect(res.headers["content-type"]).toBe("image/png");
     expect(res.headers["cache-control"]).toBe("private, max-age=300");
     expect(res.headers["cross-origin-resource-policy"]).toBe("cross-origin");
     expect([...res.body]).toEqual([1, 2, 3]);
   });
 
-  it("usa URL já assinada diretamente", async () => {
-    const fetchMock = vi.fn(async () => imagem("x"));
-    vi.stubGlobal("fetch", fetchMock);
-    const url = `${base}/fumigacao/a.png?X-Amz-Signature=abc`;
-    await (await api()).get("/imagens/proxy").query({ url });
-    expect(fetchMock).toHaveBeenCalledWith(url, { redirect: "error" });
-  });
-
   it("trata respostas inválidas do armazenamento", async () => {
     const http = await api();
-    const url = `${base}/fumigacao/a.png`;
+    const url = assinada("/fumigacao/a.png");
     const casos: Array<[Response, number, string]> = [
       [imagem("x", {}, 404), 404, "Não foi possível obter a imagem."],
       [imagem("x", {}, 500), 502, "Não foi possível obter a imagem."],

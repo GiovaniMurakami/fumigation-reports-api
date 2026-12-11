@@ -33,6 +33,7 @@ export class GerarUrlUploadRota implements Rotas {
           usuarioId: request.usuarioId!,
           nome: dados.nome,
           contentType: dados.contentType,
+          tamanho: dados.tamanho,
         }));
       } catch (error) {
         tratarErroRota(error, response, next);

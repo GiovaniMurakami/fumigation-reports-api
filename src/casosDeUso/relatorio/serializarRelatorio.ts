@@ -1,5 +1,6 @@
 import type { Relatorio } from "../../dominio/entidade/relatorio";
 import type { ArmazenamentoGateway } from "../../dominio/gateway/armazenamentoGateway";
+import { tokenAtual } from "../../dominio/regras/compartilhamento";
 import { urlPublicaCompartilhamento } from "../../helpers/urlsPublicas";
 
 export type OpcoesSerializacao = { incluirLinkCompartilhamento?: boolean };
@@ -14,9 +15,9 @@ export function semInternos(relatorio: Relatorio, opcoes: OpcoesSerializacao = {
   const { _id: _legado, usuarioId: _usuarioId, compartilhamento, ...publico } = relatorio as Relatorio & { _id?: unknown };
   const saida: RelatorioSerializado = publico;
   if (opcoes.incluirLinkCompartilhamento) {
-    const ativo = Boolean(compartilhamento?.ativo && compartilhamento?.token);
-    saida.compartilhamentoAtivo = ativo;
-    saida.linkCompartilhamento = ativo ? urlPublicaCompartilhamento(String(compartilhamento?.token)) : "";
+    const token = tokenAtual("relatorio", relatorio.id, compartilhamento);
+    saida.compartilhamentoAtivo = Boolean(token);
+    saida.linkCompartilhamento = token ? urlPublicaCompartilhamento(token) : "";
   }
   return saida;
 }

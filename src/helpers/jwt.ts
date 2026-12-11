@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
-import { obterJwtAlgorithm, obterJwtSecret } from "./env";
+import { obterJwtAlgorithm, obterJwtAudience, obterJwtIssuer, obterJwtSecret } from "./env";
 
-export const DURACAO_TOKEN_ACESSO = "8h";
+export const DURACAO_TOKEN_ACESSO = "15m";
 
 export type PayloadTokenAcesso = {
   id: string;
@@ -14,10 +14,16 @@ export function assinarTokenAcesso(payload: PayloadTokenAcesso) {
   return jwt.sign(payload, obterJwtSecret(), {
     algorithm: obterJwtAlgorithm(),
     expiresIn: DURACAO_TOKEN_ACESSO,
+    issuer: obterJwtIssuer(),
+    audience: obterJwtAudience(),
   });
 }
 
-/** Lança erro quando o token é inválido, expirado ou usa outro algoritmo. */
+/** Lança erro quando o token é inválido, expirado, de outro emissor/público ou usa outro algoritmo. */
 export function verificarTokenAcesso(token: string) {
-  return jwt.verify(token, obterJwtSecret(), { algorithms: [obterJwtAlgorithm()] }) as { id: string };
+  return jwt.verify(token, obterJwtSecret(), {
+    algorithms: [obterJwtAlgorithm()],
+    issuer: obterJwtIssuer(),
+    audience: obterJwtAudience(),
+  }) as { id: string; iat?: number };
 }

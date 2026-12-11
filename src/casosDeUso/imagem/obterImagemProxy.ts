@@ -12,7 +12,24 @@ export type ObterImagemProxyOutputDto = {
 
 const erro = (mensagem: string, status: number) => ErroPersonalizado.criar({ mensagem, status });
 
-/** Proxy de imagens do bucket (prefixo fumigacao/) para uso same-origin no front (ex.: PDFs). */
+const PARAMETROS_ASSINATURA = ["X-Amz-Algorithm", "X-Amz-Credential", "X-Amz-Date", "X-Amz-Expires", "X-Amz-Signature"];
+
+/** Data SigV4 (AAAAMMDDTHHMMSSZ) + X-Amz-Expires ainda no futuro. */
+export function urlPreAssinadaVigente(url: URL, agora = Date.now()) {
+  const params = url.searchParams;
+  if (!PARAMETROS_ASSINATURA.every((nome) => params.get(nome))) return false;
+  const data = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(params.get("X-Amz-Date") || "");
+  const expira = Number(params.get("X-Amz-Expires"));
+  if (!data || !Number.isInteger(expira) || expira <= 0) return false;
+  const [, ano, mes, dia, hora, minuto, segundo] = data.map(Number);
+  const assinadaEm = Date.UTC(ano, mes - 1, dia, hora, minuto, segundo);
+  return assinadaEm <= agora + 5 * 60 * 1000 && assinadaEm + expira * 1000 > agora;
+}
+
+/**
+ * Proxy público (usado em <img> e PDFs) apenas para URLs pré-assinadas vigentes do bucket no prefixo
+ * fumigacao/. A URL é baixada como veio — quem valida a assinatura é o S3; a API nunca assina chaves arbitrárias.
+ */
 export class ObterImagemProxy implements CasoDeUso<{ url: string }, ObterImagemProxyOutputDto> {
   private constructor(private readonly armazenamento: ArmazenamentoGateway) {}
 
@@ -29,15 +46,22 @@ export class ObterImagemProxy implements CasoDeUso<{ url: string }, ObterImagemP
     }
 
     const hostPermitido = this.armazenamento.hostPublico();
-    if (!hostPermitido || url.protocol !== "https:" || url.hostname !== hostPermitido || !url.pathname.startsWith("/fumigacao/")) {
+    if (
+      !hostPermitido
+      || url.protocol !== "https:"
+      || url.hostname !== hostPermitido
+      || url.port
+      || url.username
+      || url.password
+      || !url.pathname.startsWith("/fumigacao/")
+    ) {
       throw erro("A imagem deve pertencer ao bucket autorizado.", StatusErro.erroParametro);
     }
+    if (!urlPreAssinadaVigente(url)) {
+      throw erro("Link da imagem inválido ou expirado. Recarregue a página.", StatusErro.erroParametro);
+    }
 
-    const chave = decodeURIComponent(url.pathname.slice(1));
-    const urlLeitura = url.search ? url.toString() : await this.armazenamento.assinarUrl(chave);
-    if (!urlLeitura) throw erro("Armazenamento de imagens indisponível.", StatusErro.erroIndisponivel);
-
-    const arquivo = await this.armazenamento.baixar(urlLeitura);
+    const arquivo = await this.armazenamento.baixar(url.toString());
     if (!arquivo.ok) {
       throw erro("Não foi possível obter a imagem.", arquivo.status === 404 ? StatusErro.erroNaoEncontrado : StatusErro.erroGateway);
     }

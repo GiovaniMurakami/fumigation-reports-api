@@ -1,7 +1,11 @@
 import {
+  adminRestrito,
   normalizarTiposControle,
+  perfilUsuario,
   relatorioVisivelPara,
   resolverEmpresaRelatorio,
+  usuarioAdministravelPor,
+  usuarioAtivo,
   usuarioPodeVerTipo,
 } from "../../../src/dominio/regras/acessoRelatorios";
 
@@ -84,5 +88,34 @@ describe("resolverEmpresaRelatorio", () => {
 
   it("leitor sem vínculo não grava empresa", () => {
     expect(resolverEmpresaRelatorio({ role: "leitor", empresas: [] }, "Z")).toBe("");
+  });
+});
+
+describe("perfilUsuario (fail-closed)", () => {
+  it("sem role/status vira leitor pendente", () => {
+    const perfil = perfilUsuario({ id: "u", nome: "Legado", email: "l@x.com", senhaHash: "h", role: "", status: "" });
+    expect(perfil).toMatchObject({ role: "leitor", status: "pendente" });
+    expect(usuarioAtivo(perfil)).toBe(false);
+  });
+});
+
+describe("usuarioAdministravelPor", () => {
+  const admin = (empresas: string[]) => perfilUsuario({ id: "a", nome: "A", email: "a@x.com", senhaHash: "h", role: "admin", status: "ativo", empresas });
+  const alvo = (empresas: string[], status: "ativo" | "pendente" = "ativo") =>
+    ({ id: "b", nome: "B", email: "b@x.com", senhaHash: "h", role: "leitor", status, empresas });
+
+  it("admin global administra qualquer usuário", () => {
+    expect(adminRestrito(admin([]))).toBe(false);
+    expect(usuarioAdministravelPor(admin([]), alvo(["Beta"]))).toBe(true);
+  });
+
+  it("admin restrito só alcança empresas contidas nas suas e pendentes sem empresa", () => {
+    const restrito = admin(["Acme", "Gama"]);
+    expect(adminRestrito(restrito)).toBe(true);
+    expect(usuarioAdministravelPor(restrito, alvo(["Acme"]))).toBe(true);
+    expect(usuarioAdministravelPor(restrito, alvo(["Acme", "Gama"]))).toBe(true);
+    expect(usuarioAdministravelPor(restrito, alvo(["Acme", "Beta"]))).toBe(false);
+    expect(usuarioAdministravelPor(restrito, alvo([], "pendente"))).toBe(true);
+    expect(usuarioAdministravelPor(restrito, alvo([], "ativo"))).toBe(false);
   });
 });

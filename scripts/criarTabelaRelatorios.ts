@@ -3,8 +3,10 @@ import {
   DescribeTableCommand,
   DynamoDBClient,
   ResourceInUseException,
+  UpdateTimeToLiveCommand,
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
+import { ATRIBUTO_TTL } from "../src/infra/dynamodb/repositorios/limiteTentativasDynamoRepositorio";
 
 const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || "us-east-1";
 const tableName = process.env.DYNAMODB_RELATORIOS_TABLE || "GalpexRelatorios";
@@ -31,6 +33,8 @@ async function main() {
         { AttributeName: "gsi1sk", AttributeType: "S" },
         { AttributeName: "gsi2pk", AttributeType: "S" },
         { AttributeName: "gsi2sk", AttributeType: "S" },
+        { AttributeName: "gsi3pk", AttributeType: "S" },
+        { AttributeName: "gsi4pk", AttributeType: "S" },
       ],
       KeySchema: [
         { AttributeName: "pk", KeyType: "HASH" },
@@ -53,6 +57,16 @@ async function main() {
           ],
           Projection: { ProjectionType: "ALL" },
         },
+        {
+          IndexName: "GSI3",
+          KeySchema: [{ AttributeName: "gsi3pk", KeyType: "HASH" }],
+          Projection: { ProjectionType: "KEYS_ONLY" },
+        },
+        {
+          IndexName: "GSI4",
+          KeySchema: [{ AttributeName: "gsi4pk", KeyType: "HASH" }],
+          Projection: { ProjectionType: "KEYS_ONLY" },
+        },
       ],
     }));
   } catch (error) {
@@ -60,6 +74,10 @@ async function main() {
   }
 
   await waitUntilTableExists({ client, maxWaitTime: 180 }, { TableName: tableName });
+  await client.send(new UpdateTimeToLiveCommand({
+    TableName: tableName,
+    TimeToLiveSpecification: { AttributeName: ATRIBUTO_TTL, Enabled: true },
+  }));
   console.log(`Tabela ${tableName} pronta em ${region}.`);
 }
 

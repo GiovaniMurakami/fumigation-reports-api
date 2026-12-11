@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import { LoginUsuario } from "../../../../../casosDeUso/auth/loginUsuario";
+import { ipCliente } from "../../../../../helpers/ipCliente";
 import { tratarErroRota } from "../../../../../helpers/tratarErroRota";
 import { loginSchema } from "../../../../../helpers/validacao/schemas";
 import { validarBody } from "../../../../../helpers/validacao/validarBody";
@@ -25,7 +26,7 @@ export class LoginUsuarioRota implements Rotas {
         const dados = validarBody(loginSchema, request.body, response, { mensagem: "E-mail e senha são obrigatórios." });
         if (!dados) return;
 
-        response.json(await this.casoDeUso.executar(dados));
+        response.json(await this.casoDeUso.executar({ ...dados, ip: ipCliente(request) }));
       } catch (error) {
         tratarErroRota(error, response, next);
       }

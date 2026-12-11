@@ -27,7 +27,7 @@ export class RevogarPacoteRota implements Rotas {
         const dados = validarBody(revogarPacoteSchema, { corpo: request.body, query: request.query }, response);
         if (!dados) return;
 
-        await this.casoDeUso.executar(dados);
+        await this.casoDeUso.executar({ perfil: request.usuario!, dados });
         response.status(204).send();
       } catch (error) {
         tratarErroRota(error, response, next);

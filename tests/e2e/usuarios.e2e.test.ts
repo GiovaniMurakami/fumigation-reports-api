@@ -112,7 +112,7 @@ describe("DELETE /usuarios/:id", () => {
     const { auth, usuario } = criarUsuario();
     const http = await api();
     const proprio = await http.delete(`/usuarios/${usuario.id}`).set(auth);
-    expect(proprio.status).toBe(400);
+    expect(proprio.status).toBe(403);
     expect(proprio.body).toEqual({ mensagem: "Você não pode excluir o próprio usuário." });
 
     const inexistente = await http.delete("/usuarios/nada").set(auth);

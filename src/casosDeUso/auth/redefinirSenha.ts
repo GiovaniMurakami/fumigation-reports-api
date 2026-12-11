@@ -8,7 +8,7 @@ import { CUSTO_BCRYPT } from "./cadastrarUsuario";
 
 export type RedefinirSenhaInputDto = { token: string; senha: string };
 
-/** Troca a senha, invalida o link e encerra a sessão (refresh) atual. */
+/** Troca a senha, invalida o link, encerra o refresh atual e invalida access tokens emitidos antes. */
 export class RedefinirSenha implements CasoDeUso<RedefinirSenhaInputDto, { mensagem: string }> {
   private constructor(private readonly usuarioGateway: UsuarioGateway) {}
 
@@ -32,6 +32,7 @@ export class RedefinirSenha implements CasoDeUso<RedefinirSenhaInputDto, { mensa
       resetSenhaExpiraEm: null,
       refreshTokenHash: "",
       refreshTokenExpiraEm: null,
+      senhaAlteradaEm: new Date().toISOString(),
     });
 
     return { mensagem: "Senha atualizada. Você já pode entrar." };

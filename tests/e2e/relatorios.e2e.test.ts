@@ -1,3 +1,4 @@
+import { derivarTokenCompartilhamento } from "../../src/helpers/token";
 import {
   api,
   criarRelatorio,
@@ -206,7 +207,9 @@ describe("POST /relatorios", () => {
     expect(texto).toContain("Realizado por: Técnico");
     const token = texto.match(/https:\/\/app\.teste\/compartilhado\/(\S+)/)![1];
     const salvo = dynamo.item("relatorio", res.body.id)!.payload;
-    expect(salvo.compartilhamento).toMatchObject({ token, tokenHash: hashToken(token), ativo: true });
+    expect(token).toBe(derivarTokenCompartilhamento("relatorio", res.body.id, 1));
+    expect(salvo.compartilhamento).toMatchObject({ tokenHash: hashToken(token), ativo: true, versao: 1 });
+    expect(salvo.compartilhamento).not.toHaveProperty("token");
   });
 
   it("falha de e-mail não impede a criação", async () => {
@@ -264,21 +267,21 @@ describe("POST /relatorios", () => {
     const http = await api();
     const corpo = { empresa: "Acme", tipoControle: "Carregamento", lotesQuantidades: [{ lote: "l1", quantidade: "5" }] };
 
-    vi.stubGlobal("fetch", vi.fn(async () => respostaJson({ mensagem: "Saldo insuficiente" }, 409)));
+    vi.stubGlobal("fetch", vi.fn(async () => respostaJson({ mensagem: "Saldo insuficiente no lote l1 (detalhe interno)" }, 409)));
     const saldo = await http.post("/relatorios").set(auth).send(corpo);
     expect(saldo.status).toBe(409);
-    expect(saldo.body).toEqual({ mensagem: "Saldo insuficiente" });
+    expect(saldo.body).toEqual({ mensagem: "Não foi possível dar baixa no estoque. Saldo insuficiente ou lote indisponível no estoque." });
     expect(dynamo.docs("relatorio")).toHaveLength(0);
 
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 422 })));
     const semMensagem = await http.post("/relatorios").set(auth).send(corpo);
     expect(semMensagem.status).toBe(422);
-    expect(semMensagem.body).toEqual({ mensagem: "Falha na integração de estoque (422)." });
+    expect(semMensagem.body).toEqual({ mensagem: "Não foi possível dar baixa no estoque. Verifique lotes, produto e quantidades." });
 
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("rede caiu"); }));
     const rede = await http.post("/relatorios").set(auth).send(corpo);
     expect(rede.status).toBe(502);
-    expect(rede.body).toEqual({ mensagem: "rede caiu" });
+    expect(rede.body).toEqual({ mensagem: "Não foi possível dar baixa no estoque." });
     expect(dynamo.docs("relatorio")).toHaveLength(0);
   });
 });
@@ -743,7 +746,7 @@ describe("PATCH /relatorios/:id", () => {
 
     const res = await (await api()).patch("/relatorios/car").set(auth).send({ produto: "Milho" });
     expect(res.status).toBe(409);
-    expect(res.body.mensagem).toBe("Sem saldo");
+    expect(res.body.mensagem).toBe("Relatório salvo, mas a baixa de estoque falhou. Saldo insuficiente ou lote indisponível no estoque.");
     expect(res.body.relatorio).toMatchObject({ id: "car", produto: "Milho" });
     expect(res.body.relatorio).not.toHaveProperty("usuarioId");
     expect(Object.keys(res.body).sort()).toEqual(["mensagem", "relatorio"]);
@@ -801,8 +804,8 @@ describe("DELETE /relatorios/:id e purge", () => {
     const { auth } = criarUsuario();
 
     const res = await (await api()).delete("/relatorios/car").set(auth);
-    expect(res.status).toBe(500);
-    expect(res.body).toEqual({ mensagem: "Estorno recusado" });
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ mensagem: "Não foi possível estornar o estoque deste carregamento." });
     expect(dynamo.item("relatorio", "car")!.payload.excluidoEm).toBeUndefined();
   });
 

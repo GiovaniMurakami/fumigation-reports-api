@@ -59,8 +59,8 @@ export class BuscarPacotePublico implements CasoDeUso<{ token: string }, PacoteP
     for (const id of pacote.relatorioIds || []) {
       const relatorio = await this.relatorioGateway.buscarPorId(id);
       if (!relatorio || relatorioExcluido(relatorio)) continue;
-      const { token: tokenRelatorio, compartilhamento, criado } = obterOuCriarCompartilhamento(relatorio);
-      if (criado) {
+      const { token: tokenRelatorio, compartilhamento, salvar } = obterOuCriarCompartilhamento(relatorio);
+      if (salvar) {
         await this.relatorioGateway.salvar({ ...relatorio, compartilhamento });
       }
       itens.push({
