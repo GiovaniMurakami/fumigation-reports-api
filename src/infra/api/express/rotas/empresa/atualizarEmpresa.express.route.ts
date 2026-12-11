@@ -30,7 +30,7 @@ export class AtualizarEmpresaRota implements Rotas {
         });
         if (!dados) return;
 
-        response.json(await this.casoDeUso.executar({ id: String(request.params.id), dados }));
+        response.json(await this.casoDeUso.executar({ id: String(request.params.id), dados, admin: request.usuario! }));
       } catch (error) {
         tratarErroRota(error, response, next);
       }

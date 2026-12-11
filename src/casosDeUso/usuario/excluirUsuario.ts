@@ -1,9 +1,12 @@
+import type { PerfilUsuario } from "../../dominio/entidade/usuario";
 import type { UsuarioGateway } from "../../dominio/gateway/usuarioGateway";
+import { adminRestrito, perfilUsuario, usuarioAdministravelPor } from "../../dominio/regras/acessoRelatorios";
 import { ErroPersonalizado } from "../../helpers/error/ErroPersonalizado";
 import { StatusErro } from "../../helpers/error/statusErro";
 import type { CasoDeUso } from "../casoDeUso";
+import { usuarioNaoEncontrado } from "./validarUsuario";
 
-export type ExcluirUsuarioInputDto = { id: string; adminId: string };
+export type ExcluirUsuarioInputDto = { id: string; admin: PerfilUsuario };
 
 export type ExcluirUsuarioOutputDto = { mensagem: string; id: string };
 
@@ -15,13 +18,19 @@ export class ExcluirUsuario implements CasoDeUso<ExcluirUsuarioInputDto, Excluir
     return new ExcluirUsuario(usuarioGateway);
   }
 
-  public async executar({ id, adminId }: ExcluirUsuarioInputDto): Promise<ExcluirUsuarioOutputDto> {
-    if (adminId === id) {
-      throw ErroPersonalizado.criar({ mensagem: "Você não pode excluir o próprio usuário.", status: StatusErro.erroParametro });
+  public async executar({ id, admin }: ExcluirUsuarioInputDto): Promise<ExcluirUsuarioOutputDto> {
+    if (admin.id === id) {
+      throw ErroPersonalizado.criar({ mensagem: "Você não pode excluir o próprio usuário.", status: StatusErro.erroProibido });
     }
 
     const usuario = await this.usuarioGateway.buscarPorId(id);
-    if (!usuario) throw ErroPersonalizado.criar({ mensagem: "Usuário não encontrado.", status: StatusErro.erroNaoEncontrado });
+    if (!usuario || !usuarioAdministravelPor(admin, usuario)) throw usuarioNaoEncontrado();
+    if (adminRestrito(admin) && perfilUsuario(usuario).role === "admin") {
+      throw ErroPersonalizado.criar({
+        mensagem: "Apenas administradores sem restrição de empresa podem excluir outros administradores.",
+        status: StatusErro.erroProibido,
+      });
+    }
 
     await this.usuarioGateway.excluir(usuario.id);
     return {

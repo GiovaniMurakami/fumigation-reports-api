@@ -1,18 +1,18 @@
 import type { UsuarioGateway } from "../../dominio/gateway/usuarioGateway";
-import { usuarioPublico } from "../../dominio/regras/acessoRelatorios";
+import { usuarioAdministravelPor, usuarioPublico } from "../../dominio/regras/acessoRelatorios";
 import type { CasoDeUso } from "../casoDeUso";
-import { maisRecentesPrimeiro, type ListarUsuariosOutputDto } from "./listarUsuarios";
+import { maisRecentesPrimeiro, type ListarUsuariosInputDto, type ListarUsuariosOutputDto } from "./listarUsuarios";
 
-export class ListarUsuariosPendentes implements CasoDeUso<void, ListarUsuariosOutputDto> {
+export class ListarUsuariosPendentes implements CasoDeUso<ListarUsuariosInputDto, ListarUsuariosOutputDto> {
   private constructor(private readonly usuarioGateway: UsuarioGateway) {}
 
   public static criar(usuarioGateway: UsuarioGateway) {
     return new ListarUsuariosPendentes(usuarioGateway);
   }
 
-  public async executar(): Promise<ListarUsuariosOutputDto> {
+  public async executar({ admin }: ListarUsuariosInputDto): Promise<ListarUsuariosOutputDto> {
     const usuarios = (await this.usuarioGateway.listar())
-      .filter((item) => item.status === "pendente")
+      .filter((item) => item.status === "pendente" && usuarioAdministravelPor(admin, item))
       .sort(maisRecentesPrimeiro);
     return { itens: usuarios.map(usuarioPublico) };
   }

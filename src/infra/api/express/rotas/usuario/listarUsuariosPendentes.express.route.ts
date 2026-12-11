@@ -22,7 +22,7 @@ export class ListarUsuariosPendentesRota implements Rotas {
   public getHandler() {
     return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
       try {
-        response.json(await this.casoDeUso.executar());
+        response.json(await this.casoDeUso.executar({ admin: request.usuario! }));
       } catch (error) {
         tratarErroRota(error, response, next);
       }

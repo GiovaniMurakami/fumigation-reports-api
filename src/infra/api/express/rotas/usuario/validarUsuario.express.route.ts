@@ -30,7 +30,7 @@ export class ValidarUsuarioRota implements Rotas {
         });
         if (!dados) return;
 
-        response.json(await this.casoDeUso.executar({ id: String(request.params.id), adminId: request.usuario!.id, dados }));
+        response.json(await this.casoDeUso.executar({ id: String(request.params.id), admin: request.usuario!, dados }));
       } catch (error) {
         tratarErroRota(error, response, next);
       }
