@@ -9,7 +9,7 @@ export type CompartilharRelatorioInputDto = { perfil: PerfilUsuario; id: string 
 
 export type CompartilharRelatorioOutputDto = { url: string; reutilizado: boolean };
 
-/** Link público estável: reutiliza o token ativo quando existe. */
+/** Link público estável: o token é derivado do id + versão e reutilizado enquanto ativo. */
 export class CompartilharRelatorio implements CasoDeUso<CompartilharRelatorioInputDto, CompartilharRelatorioOutputDto> {
   private constructor(private readonly relatorioGateway: RelatorioGateway) {}
 
@@ -19,8 +19,8 @@ export class CompartilharRelatorio implements CasoDeUso<CompartilharRelatorioInp
 
   public async executar({ perfil, id }: CompartilharRelatorioInputDto): Promise<CompartilharRelatorioOutputDto> {
     const item = await buscarRelatorioVisivel(this.relatorioGateway, perfil, id);
-    const { token, compartilhamento, criado } = obterOuCriarCompartilhamento(item);
-    if (criado) {
+    const { token, compartilhamento, criado, salvar } = obterOuCriarCompartilhamento(item);
+    if (salvar) {
       await this.relatorioGateway.salvar({ ...item, compartilhamento });
     }
     return { url: urlCompartilhamentoOuLocal(token), reutilizado: !criado };

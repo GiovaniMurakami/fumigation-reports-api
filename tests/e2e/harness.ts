@@ -57,15 +57,20 @@ export class DynamoFake {
   }
 
   private query(input: any) {
-    const indices: Record<string, string> = { GSI1: "gsi1", GSI2: "gsi2" };
+    const indices: Record<string, string> = { GSI1: "gsi1", GSI2: "gsi2", GSI3: "gsi3", GSI4: "gsi4" };
     const prefixo = indices[input.IndexName];
     if (!prefixo) throw new Error(`Índice não suportado: ${input.IndexName}`);
     const [atributo] = String(input.KeyConditionExpression).split(" = ");
     if (atributo !== `${prefixo}pk`) throw new Error(`KeyCondition inesperada: ${input.KeyConditionExpression}`);
     const valor = input.ExpressionAttributeValues[":pk"];
+    // GSI3/GSI4 são KEYS_ONLY e sem sort key.
+    const somenteChaves = prefixo === "gsi3" || prefixo === "gsi4";
     const todos = [...this.itens.values()]
       .filter((item) => item[`${prefixo}pk`] === valor)
-      .sort((a, b) => String(a[`${prefixo}sk`]).localeCompare(String(b[`${prefixo}sk`])));
+      .sort((a, b) => (somenteChaves
+        ? chaveItem(a as { pk: string; sk: string }).localeCompare(chaveItem(b as { pk: string; sk: string }))
+        : String(a[`${prefixo}sk`]).localeCompare(String(b[`${prefixo}sk`]))))
+      .map((item) => (somenteChaves ? { pk: item.pk, sk: item.sk, [`${prefixo}pk`]: valor } : item));
     const inicio = Number(input.ExclusiveStartKey?.__offset || 0);
     const pagina = todos.slice(inicio, inicio + this.tamanhoPagina);
     const proximo = inicio + this.tamanhoPagina;
@@ -97,6 +102,10 @@ export class DynamoFake {
       atual.gsi1sk = valores[":g1sk"];
       atual.source = valores[":src"];
       atual.mongoId ??= valores[":id"];
+    } else if (expressao === "ADD tentativas :um SET #ttl = :exp, entityType = :et") {
+      atual.tentativas = (atual.tentativas ?? 0) + valores[":um"];
+      atual[input.ExpressionAttributeNames["#ttl"]] = valores[":exp"];
+      atual.entityType = valores[":et"];
     } else {
       throw new Error(`UpdateExpression não suportada no fake: ${expressao}`);
     }
@@ -157,6 +166,24 @@ const colecoes: Record<string, string> = {
   pacote_compartilhamento: "fumigacao_pacotes_compartilhamento",
 };
 
+/**
+ * Espelho de `indicesToken` da API (importar de src aqui criaria ciclo com o vi.mock do cliente DynamoDB).
+ */
+function indicesToken(tipo: string, doc: Item): Item {
+  const indices: Item = {};
+  const compartilhamento = tipo === "relatorio" ? doc.compartilhamento : tipo === "pacote_compartilhamento" ? doc : null;
+  const prefixo = tipo === "relatorio" ? "SHARE" : "PACOTE";
+  if (compartilhamento?.ativo) {
+    if (compartilhamento.tokenHash) indices.gsi3pk = `${prefixo}#${compartilhamento.tokenHash}`;
+    if (compartilhamento.tokenHashLegado) indices.gsi4pk = `${prefixo}#${compartilhamento.tokenHashLegado}`;
+  }
+  if (tipo === "usuario") {
+    if (doc.refreshTokenHash) indices.gsi3pk = `REFRESH#${doc.refreshTokenHash}`;
+    if (doc.resetSenhaHash) indices.gsi4pk = `RESET#${doc.resetSenhaHash}`;
+  }
+  return indices;
+}
+
 /** Grava um documento no fake com o mesmo layout de chaves da API. */
 export function semearDoc<T extends Record<string, any>>(tipo: string, doc: T): T & { createdAt: string; updatedAt: string } {
   const agora = new Date().toISOString();
@@ -182,6 +209,7 @@ export function semearDoc<T extends Record<string, any>>(tipo: string, doc: T): 
     item.gsi2pk = `EMPRESA#${doc.empresa || "sem-empresa"}`;
     item.gsi2sk = `TS#${doc.dataTratamento}#ID#${doc.id}`;
   }
+  Object.assign(item, indicesToken(tipo, payload));
   dynamo.colocar(item);
   return payload;
 }
@@ -193,7 +221,7 @@ export function tokenPara(usuario: { id: string; email?: string; nome?: string; 
   return jwt.sign(
     { id: usuario.id, email: usuario.email, nome: usuario.nome, role: usuario.role },
     process.env.JWT_SECRET as string,
-    { algorithm: "HS384", expiresIn: "1h" },
+    { algorithm: "HS384", expiresIn: "1h", issuer: "fumigation-reports-api", audience: "fumigation-reports-api" },
   );
 }
 

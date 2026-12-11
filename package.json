@@ -18,7 +18,10 @@
     "deploy:dev": "npm run build && serverless deploy --stage dev",
     "deploy:production": "npm run build && serverless deploy --stage dev",
     "table:relatorios": "tsx scripts/criarTabelaRelatorios.ts",
-    "backup:dynamodb": "tsx scripts/backupMongoParaDynamo.ts"
+    "backup:dynamodb": "tsx scripts/backupMongoParaDynamo.ts",
+    "migrar:role-status": "tsx scripts/migrarRoleStatusUsuarios.ts",
+    "table:indices-tokens": "tsx scripts/adicionarIndicesTokens.ts",
+    "backfill:indices-tokens": "tsx scripts/backfillIndicesTokens.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1184.0",

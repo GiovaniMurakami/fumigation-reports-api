@@ -29,13 +29,13 @@ export class UsuarioDynamoRepositorio extends BaseDynamoRepositorio implements U
 
   public async buscarPorRefreshHash(hash: string) {
     const agora = Date.now();
-    const usuarios = await this.listar();
+    const usuarios = await this.buscarDocsPorToken<Usuario>("usuario", `REFRESH#${hash}`);
     return usuarios.find((usuario) => tokenValido(usuario.refreshTokenHash, usuario.refreshTokenExpiraEm, hash, agora)) || null;
   }
 
   public async buscarPorResetHash(hash: string) {
     const agora = Date.now();
-    const usuarios = await this.listar();
+    const usuarios = await this.buscarDocsPorToken<Usuario>("usuario", `RESET#${hash}`);
     return usuarios.find((usuario) => tokenValido(usuario.resetSenhaHash, usuario.resetSenhaExpiraEm, hash, agora)) || null;
   }
 
@@ -56,7 +56,7 @@ export class UsuarioDynamoRepositorio extends BaseDynamoRepositorio implements U
   }
 
   public async limparRefreshPorHash(hash: string) {
-    const usuarios = await this.listar();
+    const usuarios = await this.buscarDocsPorToken<Usuario>("usuario", `REFRESH#${hash}`);
     const alvo = usuarios.find((usuario) => usuario.refreshTokenHash === hash);
     if (!alvo) return;
     await this.salvar({ ...alvo, refreshTokenHash: "", refreshTokenExpiraEm: null });

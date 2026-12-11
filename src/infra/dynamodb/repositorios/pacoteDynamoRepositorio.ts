@@ -16,8 +16,8 @@ export class PacoteDynamoRepositorio extends BaseDynamoRepositorio implements Pa
   }
 
   public async buscarPorTokenHash(hash: string) {
-    const pacotes = await this.listarDocs<PacoteCompartilhamento>("pacote_compartilhamento");
-    return pacotes.find((item) => item.ativo && item.tokenHash === hash) || null;
+    const pacotes = await this.buscarDocsPorToken<PacoteCompartilhamento>("pacote_compartilhamento", `PACOTE#${hash}`);
+    return pacotes.find((item) => item.ativo && (item.tokenHash === hash || item.tokenHashLegado === hash)) || null;
   }
 
   public salvar(pacote: PacoteCompartilhamento) {

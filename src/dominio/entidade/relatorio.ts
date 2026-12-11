@@ -20,8 +20,11 @@ export type AssinaturaRelatorio = {
 };
 
 export type CompartilhamentoRelatorio = {
+  /** Só em itens legados; links novos são derivados de `versao` (ver regras/compartilhamento). */
   token?: string | null;
   tokenHash?: string | null;
+  tokenHashLegado?: string | null;
+  versao?: number;
   ativo?: boolean;
   criadoEm?: string | Date | null;
 };

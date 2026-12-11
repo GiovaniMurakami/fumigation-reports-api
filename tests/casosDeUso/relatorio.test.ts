@@ -12,7 +12,7 @@ import { RevogarCompartilhamentoRelatorio } from "../../src/casosDeUso/relatorio
 import { SerializadorRelatorio } from "../../src/casosDeUso/relatorio/serializarRelatorio";
 import { ErroIntegracaoEstoque } from "../../src/dominio/gateway/estoqueGateway";
 import type { DadosRelatorio } from "../../src/helpers/validacao/schemas";
-import { tokenHash } from "../../src/helpers/token";
+import { derivarTokenCompartilhamento, tokenHash } from "../../src/helpers/token";
 import {
   capturarErro,
   mockArmazenamentoGateway,
@@ -84,7 +84,8 @@ describe("CadastrarRelatorio", () => {
 
   it("desfaz a gravação quando a baixa de estoque do carregamento falha", async () => {
     const { caso, relatorios, estoque } = montarCadastro();
-    estoque.baixarCarregamento.mockRejectedValue(new ErroIntegracaoEstoque("Saldo insuficiente.", 409));
+    estoque.baixarCarregamento.mockRejectedValue(new ErroIntegracaoEstoque("Estoque respondeu 409: saldo do lote L9 = 3", 409));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const erro = await capturarErro(caso.executar({
       perfil: perfilFake({ empresas: ["Acme"] }),
@@ -92,7 +93,7 @@ describe("CadastrarRelatorio", () => {
     }));
 
     expect(erro.status).toBe(409);
-    expect(erro.message).toBe("Saldo insuficiente.");
+    expect(erro.message).toBe("Não foi possível dar baixa no estoque. Saldo insuficiente ou lote indisponível no estoque.");
     expect(relatorios.excluir).toHaveBeenCalledWith(relatorios.salvar.mock.calls[0][0].id);
   });
 
@@ -202,12 +203,24 @@ describe("ExcluirRelatorio / PurgarRelatoriosExpirados", () => {
 });
 
 describe("compartilhamento de relatório", () => {
-  it("reutiliza token ativo sem gravar", async () => {
+  it("reutiliza token derivado ativo sem gravar", async () => {
     const relatorios = mockRelatorioGateway();
-    relatorios.buscarPorId.mockResolvedValue(relatorioFake({ compartilhamento: { token: "tok", tokenHash: tokenHash("tok"), ativo: true } }));
+    const token = derivarTokenCompartilhamento("relatorio", "r1", 3);
+    relatorios.buscarPorId.mockResolvedValue(relatorioFake({ compartilhamento: { tokenHash: tokenHash(token), versao: 3, ativo: true } }));
     const saida = await CompartilharRelatorio.criar(relatorios).executar({ perfil: perfilFake(), id: "r1" });
-    expect(saida).toEqual({ url: "https://app.teste/compartilhado/tok", reutilizado: true });
+    expect(saida).toEqual({ url: `https://app.teste/compartilhado/${token}`, reutilizado: true });
     expect(relatorios.salvar).not.toHaveBeenCalled();
+  });
+
+  it("link legado (token em claro) migra para o derivado e o hash antigo continua aceito", async () => {
+    const relatorios = mockRelatorioGateway();
+    relatorios.buscarPorId.mockResolvedValue(relatorioFake({ compartilhamento: { token: "tok", tokenHash: tokenHash("tok"), ativo: true, criadoEm: "2026-01-01" } }));
+    const saida = await CompartilharRelatorio.criar(relatorios).executar({ perfil: perfilFake(), id: "r1" });
+
+    const token = derivarTokenCompartilhamento("relatorio", "r1", 1);
+    expect(saida).toEqual({ url: `https://app.teste/compartilhado/${token}`, reutilizado: true });
+    const salvo = relatorios.salvar.mock.calls[0][0].compartilhamento;
+    expect(salvo).toEqual({ ativo: true, tokenHash: tokenHash(token), tokenHashLegado: tokenHash("tok"), versao: 1, criadoEm: "2026-01-01" });
   });
 
   it("revogar aceita relatório já excluído, mas respeita visibilidade", async () => {
@@ -216,7 +229,9 @@ describe("compartilhamento de relatório", () => {
     relatorios.buscarPorId.mockResolvedValue(relatorioFake({ excluidoEm: "2026-01-01T00:00:00Z", compartilhamento: { token: "t", ativo: true } }));
 
     await caso.executar({ perfil: perfilFake(), id: "r1" });
-    expect(relatorios.salvar.mock.calls[0][0].compartilhamento).toMatchObject({ ativo: false, token: null, tokenHash: null });
+    const revogado = relatorios.salvar.mock.calls[0][0].compartilhamento;
+    expect(revogado).toMatchObject({ ativo: false, tokenHash: null, tokenHashLegado: null, versao: 1 });
+    expect(revogado).not.toHaveProperty("token");
 
     const erro = await capturarErro(caso.executar({ perfil: perfilFake({ role: "leitor", empresas: ["Outra"] }), id: "r1" }));
     expect(erro.status).toBe(404);

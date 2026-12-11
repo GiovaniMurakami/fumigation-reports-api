@@ -5,16 +5,16 @@ import type { PacoteGateway } from "../../dominio/gateway/pacoteGateway";
 import type { RelatorioGateway } from "../../dominio/gateway/relatorioGateway";
 import { relatorioVisivelPara } from "../../dominio/regras/acessoRelatorios";
 import {
-  gerarTokenCompartilhamento,
+  escopoPacote,
   idPacoteCompartilhamento,
   obterOuCriarCompartilhamento,
+  resolverTokenCompartilhamento,
   rotuloClienteRelatorio,
 } from "../../dominio/regras/compartilhamento";
 import { relatorioExcluido } from "../../dominio/regras/exclusaoRelatorio";
 import { normalizarTipoControle } from "../../dominio/regras/tiposControle";
 import { ErroPersonalizado } from "../../helpers/error/ErroPersonalizado";
 import { StatusErro } from "../../helpers/error/statusErro";
-import { tokenHash } from "../../helpers/token";
 import { urlPacoteOuLocal } from "../../helpers/urlsPublicas";
 import type { DadosCompartilharPacote } from "../../helpers/validacao/schemas";
 import type { CasoDeUso } from "../casoDeUso";
@@ -32,8 +32,9 @@ export type CompartilharPacoteOutputDto = {
 };
 
 /**
- * Pacote público (semana/dia + tipo e/ou cliente). Cada relatório do pacote ganha link próprio;
- * o token do pacote é reutilizado enquanto estiver ativo.
+ * Pacote público (semana/dia + tipo e/ou cliente) por escopo do perfil (empresas + tipos):
+ * perfis com visibilidade diferente nunca compartilham o mesmo pacote. Cada relatório do pacote
+ * ganha link próprio; o token do pacote é reutilizado enquanto estiver ativo.
  */
 export class CompartilharPacote implements CasoDeUso<CompartilharPacoteInputDto, CompartilharPacoteOutputDto> {
   private constructor(
@@ -57,22 +58,20 @@ export class CompartilharPacote implements CasoDeUso<CompartilharPacoteInputDto,
 
     const idsFinais: string[] = [];
     for (const item of visiveis) {
-      const { compartilhamento, criado } = obterOuCriarCompartilhamento(item);
-      if (criado) {
+      const { compartilhamento, salvar } = obterOuCriarCompartilhamento(item);
+      if (salvar) {
         await this.relatorioGateway.salvar({ ...item, compartilhamento });
       }
       idsFinais.push(item.id);
     }
 
-    const pacoteId = idPacoteCompartilhamento(weekKey, { tipoControle, cliente });
+    const escopo = escopoPacote(perfil);
+    const pacoteId = idPacoteCompartilhamento(weekKey, { tipoControle, cliente }, escopo);
     const existente = await this.pacoteGateway.buscarPorId(pacoteId);
-    let token = existente?.ativo && existente.token ? existente.token : "";
-    let hash = existente?.ativo && existente.tokenHash ? existente.tokenHash : "";
-    if (!token || !hash) {
-      const gerado = gerarTokenCompartilhamento();
-      token = gerado.token;
-      hash = gerado.compartilhamento.tokenHash || tokenHash(token);
+    if (existente && existente.escopo !== escopo) {
+      throw ErroPersonalizado.criar({ mensagem: "Pacote pertence a outro escopo.", status: StatusErro.erroConflito });
     }
+    const { token, estado } = resolverTokenCompartilhamento("pacote", pacoteId, existente);
 
     const pacote: PacoteCompartilhamento = {
       id: pacoteId,
@@ -82,11 +81,13 @@ export class CompartilharPacote implements CasoDeUso<CompartilharPacoteInputDto,
       tipoControle: tipoControle || existente?.tipoControle || "",
       cliente: cliente || existente?.cliente || "",
       relatorioIds: idsFinais,
-      token,
-      tokenHash: hash,
-      ativo: true,
+      ...estado,
+      escopo,
+      empresas: [...perfil.empresas].sort(),
+      tiposControleEscopo: [...perfil.tiposControle].sort(),
       criadoEm: existente?.criadoEm || new Date().toISOString(),
-      criadoPor: perfil.id,
+      criadoPor: existente?.criadoPor || perfil.id,
+      atualizadoPor: perfil.id,
       createdAt: existente?.createdAt,
     };
     await this.pacoteGateway.salvar(pacote);
