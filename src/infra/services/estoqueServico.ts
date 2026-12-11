@@ -42,7 +42,8 @@ export class EstoqueServico implements EstoqueGateway {
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const mensagem = data.mensagem || `Falha na integração de estoque (${response.status}).`;
+      // Mensagem do estoque só para log (erroEstoque); o cliente recebe texto fixo.
+      const mensagem = `Estoque respondeu ${response.status} em ${path}: ${String(data.mensagem || "").slice(0, 300)}`;
       const status = response.status >= 400 && response.status < 600 ? response.status : 502;
       throw new ErroIntegracaoEstoque(mensagem, status);
     }

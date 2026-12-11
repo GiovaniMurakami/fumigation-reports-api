@@ -8,9 +8,10 @@ export type GerarUrlUploadInputDto = {
   usuarioId: string;
   nome: string;
   contentType: string;
+  tamanho: number;
 };
 
-/** URL pré-assinada de upload no prefixo do usuário (fumigacao/<usuarioId>/...). */
+/** URL pré-assinada de upload no prefixo do usuário (fumigacao/<usuarioId>/...), presa ao tipo e tamanho informados. */
 export class GerarUrlUpload implements CasoDeUso<GerarUrlUploadInputDto, UrlUpload> {
   private constructor(private readonly armazenamento: ArmazenamentoGateway) {}
 

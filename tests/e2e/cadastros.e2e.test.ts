@@ -124,7 +124,7 @@ describe("cadastros globais", () => {
     expect((await http.get("/cadastros-globais").set(leitor)).body).toEqual({ cadastro: { id: "global", assinaturas: [] } });
 
     const assinatura = {
-      url: "https://bucket/fumigacao/a.png",
+      url: "https://bucket/fumigacao/a.png?X-Amz-Signature=antiga",
       chave: "fumigacao/a.png",
       nome: " Fulano ",
       contentType: "image/png",
@@ -134,12 +134,15 @@ describe("cadastros globais", () => {
       .set(auth)
       .send({ assinaturas: [assinatura, { ...assinatura, id: "fixo", cargo: " Técnico " }] });
 
+    const assinada = "https://assinado.teste/fumigacao/a.png?get";
     expect(res.status).toBe(200);
+    expect(dynamo.item("cadastro_global", "global")!.payload.assinaturas.map((item: any) => item.url))
+      .toEqual(["https://bucket/fumigacao/a.png", "https://bucket/fumigacao/a.png"]);
     expect(res.body.cadastro).toEqual({
       id: "global",
       assinaturas: [
-        { id: expect.any(String), nome: "Fulano", cargo: "", url: assinatura.url, chave: assinatura.chave, contentType: "image/png" },
-        { id: "fixo", nome: "Fulano", cargo: "Técnico", url: assinatura.url, chave: assinatura.chave, contentType: "image/png" },
+        { id: expect.any(String), nome: "Fulano", cargo: "", url: assinada, chave: assinatura.chave, contentType: "image/png" },
+        { id: "fixo", nome: "Fulano", cargo: "Técnico", url: assinada, chave: assinatura.chave, contentType: "image/png" },
       ],
       createdAt: expect.any(String),
       updatedAt: expect.any(String),

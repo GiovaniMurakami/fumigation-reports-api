@@ -2,13 +2,14 @@ import type { EstoqueGateway } from "../../dominio/gateway/estoqueGateway";
 import { ErroPersonalizado } from "../../helpers/error/ErroPersonalizado";
 import { StatusErro } from "../../helpers/error/statusErro";
 import type { CasoDeUso } from "../casoDeUso";
+import { respostaErroEstoque } from "./erroEstoque";
 
 export type ConsultarEstoqueDisponivelInputDto = {
   lote?: string;
   authorization: string;
 };
 
-/** Repassa a resposta do estoque; erros do estoque mantêm o status de origem. */
+/** Repassa a resposta do estoque; erros viram mensagens fixas (detalhes só no log). */
 export class ConsultarEstoqueDisponivel implements CasoDeUso<ConsultarEstoqueDisponivelInputDto, unknown> {
   private constructor(private readonly estoqueGateway: EstoqueGateway) {}
 
@@ -24,11 +25,11 @@ export class ConsultarEstoqueDisponivel implements CasoDeUso<ConsultarEstoqueDis
         return { itens: [], mensagem: "Integração de estoque não configurada." };
       }
       if (consulta.ok) return consulta.data;
-      const { mensagem } = consulta.data as { mensagem?: string };
-      erroEstoque = ErroPersonalizado.criar({
-        mensagem: mensagem || "Falha ao consultar estoque.",
-        status: consulta.status,
-      });
+      console.error("Consulta de estoque recusada:", consulta.status, consulta.data);
+      const resposta = consulta.status === 401 || consulta.status === 403
+        ? { status: StatusErro.erroProibido as number, mensagem: "Sem permissão para consultar o estoque." }
+        : respostaErroEstoque(consulta.status, "Falha ao consultar estoque.");
+      erroEstoque = ErroPersonalizado.criar(resposta);
     } catch (error) {
       console.error(error);
       throw ErroPersonalizado.criar({ mensagem: "Estoque indisponível no momento.", status: StatusErro.erroGateway });

@@ -35,8 +35,32 @@ export const uploadFotoSchema = z.object({
   tamanho: z.number().int().positive().max(10 * 1024 * 1024),
 });
 
+export const DADOS_RELATORIO_MAX_BYTES = 100 * 1024;
+export const DADOS_RELATORIO_MAX_PROFUNDIDADE = 8;
+
+function profundidade(valor: unknown, limite: number, nivel = 0): number {
+  if (nivel > limite || !valor || typeof valor !== "object") return nivel;
+  let maior = nivel + 1;
+  for (const item of Object.values(valor as Record<string, unknown>)) {
+    maior = Math.max(maior, profundidade(item, limite, nivel + 1));
+    if (maior > limite) break;
+  }
+  return maior;
+}
+
+/** `dados` é JSON livre do formulário: limita aninhamento (antes de serializar) e tamanho. */
+const dadosRelatorioSchema = z.record(z.string(), z.unknown()).superRefine((dados, ctx) => {
+  if (profundidade(dados, DADOS_RELATORIO_MAX_PROFUNDIDADE) > DADOS_RELATORIO_MAX_PROFUNDIDADE) {
+    ctx.addIssue({ code: "custom", message: `Dados do formulário com mais de ${DADOS_RELATORIO_MAX_PROFUNDIDADE} níveis.` });
+    return;
+  }
+  if (Buffer.byteLength(JSON.stringify(dados), "utf8") > DADOS_RELATORIO_MAX_BYTES) {
+    ctx.addIssue({ code: "custom", message: "Dados do formulário excedem 100 KB." });
+  }
+});
+
 const fotoSchema = z.object({
-  url: z.url(),
+  url: z.url({ protocol: /^https$/ }),
   chave: z.string().min(1),
   nome: z.string().min(1).max(200),
   contentType: z.string().regex(/^image\/(jpeg|png|webp)$/),
@@ -70,7 +94,7 @@ export const relatorioSchema = z.object({
   tipoControle: z.string().trim().min(1).max(120),
   numeroOs: z.string().trim().max(80).optional(),
   realizadoPor: z.string().trim().max(120).optional(),
-  dados: z.record(z.string(), z.unknown()).optional(),
+  dados: dadosRelatorioSchema.optional(),
   fotos: z.array(fotoSchema).default([]),
 });
 
@@ -81,7 +105,7 @@ export const atualizarRelatorioSchema = relatorioSchema
   .extend({
     dataInicio: z.iso.datetime().nullable().optional(),
     dataFim: z.iso.datetime().nullable().optional(),
-    dados: z.record(z.string(), z.unknown()).optional(),
+    dados: dadosRelatorioSchema.optional(),
   });
 
 export type DadosAtualizacaoRelatorio = z.infer<typeof atualizarRelatorioSchema>;

@@ -50,11 +50,11 @@ export function criarCasosDeUso(repos: Repositorios, servicos: Servicos) {
 
   return {
     auth: {
-      cadastrarUsuario: CadastrarUsuario.criar(repos.usuario),
-      loginUsuario: LoginUsuario.criar(repos.usuario, gerarSessao),
+      cadastrarUsuario: CadastrarUsuario.criar(repos.usuario, repos.limiteTentativas),
+      loginUsuario: LoginUsuario.criar(repos.usuario, gerarSessao, repos.limiteTentativas),
       renovarSessao: RenovarSessao.criar(repos.usuario, gerarSessao),
       encerrarSessao: EncerrarSessao.criar(repos.usuario),
-      solicitarRedefinicaoSenha: SolicitarRedefinicaoSenha.criar(repos.usuario, servicos.email),
+      solicitarRedefinicaoSenha: SolicitarRedefinicaoSenha.criar(repos.usuario, servicos.email, repos.limiteTentativas),
       redefinirSenha: RedefinirSenha.criar(repos.usuario),
     },
     usuario: {
@@ -69,8 +69,8 @@ export function criarCasosDeUso(repos: Repositorios, servicos: Servicos) {
       atualizarEmpresa: AtualizarEmpresa.criar(repos.empresa),
     },
     cadastros: {
-      buscarCadastroGlobal: BuscarCadastroGlobal.criar(repos.cadastro),
-      salvarCadastroGlobal: SalvarCadastroGlobal.criar(repos.cadastro),
+      buscarCadastroGlobal: BuscarCadastroGlobal.criar(repos.cadastro, servicos.armazenamento),
+      salvarCadastroGlobal: SalvarCadastroGlobal.criar(repos.cadastro, servicos.armazenamento),
       listarFuncionarios: ListarFuncionarios.criar(repos.cadastro),
       salvarFuncionarios: SalvarFuncionarios.criar(repos.cadastro),
       listarClientes: ListarClientes.criar(repos.cadastro),
@@ -112,7 +112,7 @@ export function criarCasosDeUso(repos: Repositorios, servicos: Servicos) {
     },
     pacote: {
       compartilharPacote: CompartilharPacote.criar(repos.relatorio, repos.pacote),
-      revogarPacote: RevogarPacote.criar(repos.pacote),
+      revogarPacote: RevogarPacote.criar(repos.pacote, repos.relatorio),
       buscarPacotePublico: BuscarPacotePublico.criar(repos.pacote, repos.relatorio, servicos.armazenamento),
     },
   };
