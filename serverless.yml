@@ -14,9 +14,13 @@ provider:
     NODE_ENV: production
     DYNAMODB_RELATORIOS_TABLE: ${env:DYNAMODB_RELATORIOS_TABLE, 'GalpexRelatorios'}
     JWT_SECRET: ${env:JWT_SECRET}
+    SHARE_TOKEN_SECRET: ${env:SHARE_TOKEN_SECRET, ''}
+    JWT_ISSUER: ${env:JWT_ISSUER, 'fumigation-reports-api'}
+    JWT_AUDIENCE: ${env:JWT_AUDIENCE, 'fumigation-reports-api'}
     AWS_S3_BUCKET: ${env:AWS_S3_BUCKET}
     AWS_S3_REGION: ${env:AWS_S3_REGION, 'us-east-1'}
-    CORS_ORIGIN: ${env:CORS_ORIGIN, '*'}
+    # Obrigatório: lista de origens separadas por vírgula (sem "*").
+    CORS_ORIGIN: ${env:CORS_ORIGIN}
     PUBLIC_APP_URL: ${env:PUBLIC_APP_URL, 'http://localhost:5173'}
     ESTOQUE_API_URL: ${env:ESTOQUE_API_URL, ''}
     ESTOQUE_SERVICE_KEY: ${env:ESTOQUE_SERVICE_KEY, ''}
@@ -32,7 +36,8 @@ provider:
           Action:
             - ses:SendEmail
             - ses:SendRawEmail
-          Resource: "*"
+          # Identidade verificada (domínio ou e-mail) do SES_FROM_EMAIL.
+          Resource: arn:aws:ses:${env:SES_REGION, 'us-east-1'}:${aws:accountId}:identity/${env:SES_IDENTITY, 'relatoriosbiosafepest.com.br'}
         - Effect: Allow
           Action:
             - dynamodb:GetItem
