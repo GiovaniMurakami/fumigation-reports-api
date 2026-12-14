@@ -15,7 +15,7 @@ export type CarregarRelatoriosFiltradosInputDto = {
   filtros: FiltrosRelatoriosQuery;
 };
 
-/** Relatórios ativos visíveis ao perfil que batem com lote, dataOs (YYYY-MM-DD) e tipo (com aliases). */
+/** Relatórios ativos visíveis ao perfil que batem com lote, dataOs, período (dataTratamento) e tipo. */
 export class CarregarRelatoriosFiltrados implements CasoDeUso<CarregarRelatoriosFiltradosInputDto, Relatorio[]> {
   private constructor(private readonly relatorioGateway: RelatorioGateway) {}
 
@@ -26,13 +26,15 @@ export class CarregarRelatoriosFiltrados implements CasoDeUso<CarregarRelatorios
   public async executar({ perfil, filtros }: CarregarRelatoriosFiltradosInputDto): Promise<Relatorio[]> {
     const lote = filtros.lote !== undefined ? normalizarLote(filtros.lote) : "";
     const dataOs = filtros.dataOs !== undefined ? chaveDataOsDeIso(filtros.dataOs) : "";
+    const dataInicio = filtros.dataInicio?.trim() || "";
+    const dataFim = filtros.dataFim?.trim() || "";
     const tipoControle = filtros.tipoControle?.trim() || "";
     const tiposControle = tipoControle ? variantesTipoControle(tipoControle) : undefined;
 
     const ativos = filtrarRelatoriosAtivos(await this.relatorioGateway.listar());
     return ativos.filter((item) =>
       relatorioVisivelPara(perfil, item)
-      && relatorioBateFiltros(item, { lote, dataOs, tiposControle }),
+      && relatorioBateFiltros(item, { lote, dataOs, dataInicio, dataFim, tiposControle }),
     );
   }
 }

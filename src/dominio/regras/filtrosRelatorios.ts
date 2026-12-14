@@ -1,9 +1,14 @@
 import type { Relatorio } from "../entidade/relatorio";
 import { escaparRegex } from "../../helpers/texto";
+import { formatarDataSp } from "./datas";
 
 export type FiltrosListagemRelatorio = {
   lote?: string;
   dataOs?: string;
+  /** YYYY-MM-DD inclusive, by dataTratamento (SP calendar day). */
+  dataInicio?: string;
+  /** YYYY-MM-DD inclusive, by dataTratamento (SP calendar day). */
+  dataFim?: string;
   tiposControle?: string[];
 };
 
@@ -17,6 +22,13 @@ export function relatorioBateFiltros(relatorio: Relatorio, filtros: FiltrosLista
   if (filtros.dataOs) {
     const prefix = `OS-${filtros.dataOs}/`;
     if (!String(relatorio.numeroOs || "").startsWith(prefix)) return false;
+  }
+
+  if (filtros.dataInicio || filtros.dataFim) {
+    const dia = formatarDataSp(relatorio.dataTratamento);
+    if (!dia) return false;
+    if (filtros.dataInicio && dia < filtros.dataInicio) return false;
+    if (filtros.dataFim && dia > filtros.dataFim) return false;
   }
 
   if (filtros.tiposControle?.length) {

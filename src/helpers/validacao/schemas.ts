@@ -168,23 +168,41 @@ function inteiroQuery(valor: unknown, padrao: number, minimo: number, maximo?: n
   return typeof maximo === "number" ? Math.min(numero, maximo) : numero;
 }
 
+/** Aceita só YYYY-MM-DD; qualquer outro valor vira string vazia. */
+function dataIsoQuery(valor: unknown) {
+  const texto = textoQuery(valor);
+  return /^\d{4}-\d{2}-\d{2}$/.test(texto) ? texto : "";
+}
+
 const filtrosQueryShape = {
   lote: valorQuery,
   dataOs: valorQuery,
+  dataInicio: valorQuery,
+  dataFim: valorQuery,
   tipoControle: valorQuery,
 };
 
 export type FiltrosRelatoriosQuery = {
   lote?: string;
   dataOs?: string;
+  dataInicio?: string;
+  dataFim?: string;
   tipoControle?: string;
 };
 
-export const filtrosRelatoriosQuerySchema = z.object(filtrosQueryShape).transform((query): FiltrosRelatoriosQuery => ({
-  lote: textoQuery(query.lote),
-  dataOs: textoQuery(query.dataOs),
-  tipoControle: textoQuery(query.tipoControle),
-}));
+function filtrosDeQuery(query: Record<string, unknown>): FiltrosRelatoriosQuery {
+  return {
+    lote: textoQuery(query.lote),
+    dataOs: textoQuery(query.dataOs),
+    dataInicio: dataIsoQuery(query.dataInicio),
+    dataFim: dataIsoQuery(query.dataFim),
+    tipoControle: textoQuery(query.tipoControle),
+  };
+}
+
+export const filtrosRelatoriosQuerySchema = z.object(filtrosQueryShape).transform((query): FiltrosRelatoriosQuery => (
+  filtrosDeQuery(query as Record<string, unknown>)
+));
 
 export const PAGINA_PADRAO = 1;
 export const LIMITE_PADRAO_RELATORIOS = 20;
@@ -199,22 +217,20 @@ export const listarRelatoriosQuerySchema = z.object({
   limite: valorQuery,
   limit: valorQuery,
 }).transform((query) => ({
-  filtros: {
-    lote: textoQuery(query.lote),
-    dataOs: textoQuery(query.dataOs),
-    tipoControle: textoQuery(query.tipoControle),
-  } satisfies FiltrosRelatoriosQuery,
+  filtros: filtrosDeQuery(query as Record<string, unknown>),
   ordenar: query.ordenar === "criados" ? "criados" as const : "tratamento" as const,
   pagina: inteiroQuery(query.pagina ?? query.page, PAGINA_PADRAO, 1),
   limite: inteiroQuery(query.limite ?? query.limit, LIMITE_PADRAO_RELATORIOS, 1, LIMITE_MAXIMO_RELATORIOS),
 }));
 
 /** Igual aos filtros comuns, mas tipoControle vazio/ausente vira "Carregamento". */
-export const diariosRelatoriosQuerySchema = z.object(filtrosQueryShape).transform((query): FiltrosRelatoriosQuery & { tipoControle: string } => ({
-  lote: textoQuery(query.lote),
-  dataOs: textoQuery(query.dataOs),
-  tipoControle: textoQuery(query.tipoControle)?.trim() || TIPO_CARREGAMENTO,
-}));
+export const diariosRelatoriosQuerySchema = z.object(filtrosQueryShape).transform((query): FiltrosRelatoriosQuery & { tipoControle: string } => {
+  const filtros = filtrosDeQuery(query as Record<string, unknown>);
+  return {
+    ...filtros,
+    tipoControle: filtros.tipoControle?.trim() || TIPO_CARREGAMENTO,
+  };
+});
 
 export const estoqueDisponivelQuerySchema = z.object({ lote: valorQuery }).transform((query) => ({
   lote: textoQuery(query.lote),
