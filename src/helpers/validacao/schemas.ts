@@ -170,7 +170,7 @@ function inteiroQuery(valor: unknown, padrao: number, minimo: number, maximo?: n
 
 /** Aceita só YYYY-MM-DD; qualquer outro valor vira string vazia. */
 function dataIsoQuery(valor: unknown) {
-  const texto = textoQuery(valor);
+  const texto = textoQuery(valor) ?? "";
   return /^\d{4}-\d{2}-\d{2}$/.test(texto) ? texto : "";
 }
 
