@@ -24,6 +24,7 @@ provider:
     PUBLIC_APP_URL: ${env:PUBLIC_APP_URL, 'http://localhost:5173'}
     ESTOQUE_API_URL: ${env:ESTOQUE_API_URL, ''}
     ESTOQUE_SERVICE_KEY: ${env:ESTOQUE_SERVICE_KEY, ''}
+    ESTOQUE_INTEGRACAO_ATIVA: ${env:ESTOQUE_INTEGRACAO_ATIVA, 'false'}
     SES_FROM_EMAIL: ${env:SES_FROM_EMAIL, 'noreply@relatoriosbiosafepest.com.br'}
     SES_REGION: ${env:SES_REGION, 'us-east-1'}
   iam:

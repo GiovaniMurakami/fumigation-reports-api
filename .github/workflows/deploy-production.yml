@@ -84,6 +84,7 @@ jobs:
           DYNAMODB_RELATORIOS_TABLE: ${{ secrets.DYNAMODB_RELATORIOS_TABLE }}
           ESTOQUE_API_URL: ${{ secrets.ESTOQUE_API_URL }}
           ESTOQUE_SERVICE_KEY: ${{ secrets.ESTOQUE_SERVICE_KEY }}
+          ESTOQUE_INTEGRACAO_ATIVA: ${{ vars.ESTOQUE_INTEGRACAO_ATIVA || 'false' }}
           SES_FROM_EMAIL: ${{ secrets.SES_FROM_EMAIL }}
           SES_REGION: ${{ secrets.SES_REGION }}
           SES_IDENTITY: ${{ vars.SES_IDENTITY || 'relatoriosbiosafepest.com.br' }}
