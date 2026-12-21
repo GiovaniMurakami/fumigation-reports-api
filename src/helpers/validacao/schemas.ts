@@ -252,14 +252,21 @@ const tipoControlePacote = (valor: unknown) => {
   return bruto ? normalizarTipoControle(bruto) : "";
 };
 
+/**
+ * `tiposControle` (opcional) permite um pacote com vários tipos: os relatórios são filtrados pela
+ * lista e `tipoControle` passa a ser só o rótulo/identificador do pacote.
+ */
 export const compartilharPacoteSchema = z.unknown().transform((valor) => {
   const corpo = comoObjeto(valor);
   const idsBrutos = Array.isArray(corpo.relatorioIds) ? corpo.relatorioIds as unknown[] : [];
+  const tiposBrutos = Array.isArray(corpo.tiposControle) ? corpo.tiposControle as unknown[] : [];
+  const tiposControle = [...new Set(tiposBrutos.map(tipoControlePacote).filter(Boolean))].slice(0, 50);
   return {
     weekKey: textoLivre(corpo.weekKey),
     inicio: textoLivre(corpo.inicio),
     fim: textoLivre(corpo.fim),
-    tipoControle: tipoControlePacote(corpo.tipoControle),
+    tipoControle: tipoControlePacote(corpo.tipoControle) || tiposControle.join(" + "),
+    tiposControle,
     cliente: textoLivre(corpo.cliente),
     relatorioIds: [...new Set(idsBrutos.map(textoLivre).filter((id) => id.length > 0))],
   };
@@ -268,7 +275,7 @@ export const compartilharPacoteSchema = z.unknown().transform((valor) => {
   { message: "Informe a semana/dia, o tipo ou o cliente, e os relatórios do pacote." },
 );
 
-export type DadosCompartilharPacote = z.infer<typeof compartilharPacoteSchema>;
+export type DadosCompartilharPacote = Omit<z.infer<typeof compartilharPacoteSchema>, "tiposControle"> & { tiposControle?: string[] };
 
 /** Campos vêm do body e, quando ausentes/vazios, da query string. */
 export const revogarPacoteSchema = z.object({ corpo: z.unknown(), query: z.unknown() }).transform(({ corpo, query }) => {

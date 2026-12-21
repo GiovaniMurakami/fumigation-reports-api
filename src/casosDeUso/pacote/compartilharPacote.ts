@@ -19,6 +19,12 @@ import { urlPacoteOuLocal } from "../../helpers/urlsPublicas";
 import type { DadosCompartilharPacote } from "../../helpers/validacao/schemas";
 import type { CasoDeUso } from "../casoDeUso";
 
+function pertenceAosTipos(item: Relatorio, { tipoControle, tiposControle = [] }: DadosCompartilharPacote) {
+  const tipo = normalizarTipoControle(item.tipoControle);
+  if (tiposControle.length) return tiposControle.includes(tipo);
+  return !tipoControle || tipo === tipoControle;
+}
+
 export type CompartilharPacoteInputDto = { perfil: PerfilUsuario; dados: DadosCompartilharPacote };
 
 export type CompartilharPacoteOutputDto = {
@@ -32,7 +38,7 @@ export type CompartilharPacoteOutputDto = {
 };
 
 /**
- * Pacote público (semana/dia + tipo e/ou cliente) por escopo do perfil (empresas + tipos):
+ * Pacote público (semana/dia + tipo(s) e/ou cliente) por escopo do perfil (empresas + tipos):
  * perfis com visibilidade diferente nunca compartilham o mesmo pacote. Cada relatório do pacote
  * ganha link próprio; o token do pacote é reutilizado enquanto estiver ativo.
  */
@@ -109,7 +115,7 @@ export class CompartilharPacote implements CasoDeUso<CompartilharPacoteInputDto,
     for (const relatorioId of dados.relatorioIds) {
       const item = await this.relatorioGateway.buscarPorId(relatorioId);
       if (!item || relatorioExcluido(item) || !relatorioVisivelPara(perfil, item)) continue;
-      if (dados.tipoControle && normalizarTipoControle(item.tipoControle) !== dados.tipoControle) continue;
+      if (!pertenceAosTipos(item, dados)) continue;
       if (dados.cliente && rotuloClienteRelatorio(item) !== dados.cliente) continue;
       visiveis.push(item);
     }

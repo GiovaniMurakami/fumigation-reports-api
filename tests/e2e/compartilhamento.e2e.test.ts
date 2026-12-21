@@ -131,6 +131,32 @@ describe("pacotes de compartilhamento", () => {
     criarRelatorio({ id: "excluido", tipoControle: "Arm. Feromônio - Lepidópteros", excluidoEm: "2026-03-06T00:00:00.000Z" });
   }
 
+  it("monta pacote com vários tipos (tiposControle) e usa a lista como rótulo", async () => {
+    semearSemana();
+    const { auth } = criarUsuario({ role: "funcionario", empresas: ["Acme"] });
+    const http = await api();
+
+    const res = await http.post("/relatorios/semanais/compartilhar").set(auth).send({
+      weekKey: "todos:varios",
+      tiposControle: ["Arm. Feromônio - Epdópterus", "Fumigação", "Fumigação", ""],
+      relatorioIds: ["lep", "epd", "fum", "beta", "excluido"],
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ tipoControle: "Arm. Feromônio - Lepidópteros + Fumigação", total: 3 });
+    const publico = await http.get(`/publico/pacotes/${tokenDaUrl(res.body.url)}`);
+    expect(publico.body.titulo).toBe("Arm. Feromônio - Lepidópteros + Fumigação");
+    expect(publico.body.itens.map((item: { id: string }) => item.id)).toEqual(["lep", "epd", "fum"]);
+
+    const somenteTipos = await http.post("/relatorios/semanais/compartilhar").set(auth).send({
+      weekKey: "todos:varios",
+      tipoControle: "Pacote misto",
+      tiposControle: ["Fumigação"],
+      relatorioIds: ["lep", "fum"],
+    });
+    expect(somenteTipos.body).toMatchObject({ tipoControle: "Pacote misto", total: 1 });
+  });
+
   it("monta pacote por tipo (com alias) e o expõe publicamente", async () => {
     semearSemana();
     const { auth, usuario } = criarUsuario({ role: "funcionario", empresas: ["Acme"] });
